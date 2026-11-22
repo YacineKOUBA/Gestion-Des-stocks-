@@ -740,12 +740,14 @@ function MovementFormModal({
   const isAjustementNegatif = isAjustement && form.sens === '-1';
   // D26 : l'AJUSTEMENT n'est propose qu'aux profils qui en ont le droit (administrateur).
   const typesDisponibles = can('movement:adjust') ? MOVE_TYPES : MOVE_TYPES.filter((t) => t !== 'AJUSTEMENT');
-  // D31 : le champ Date est verrouille pour le Magasinier, et POUR LUI SEUL. La regle ne
-  // vise que la SAISIE d'un nouveau mouvement : la correction d'une ligne existante
+  // D31 : le champ Date est verrouille pour le Magasinier et l'Administration des
+  // ventes, qui saisissent un mouvement exactement dans les memes conditions. La regle
+  // ne vise que la SAISIE d'un nouveau mouvement : la correction d'une ligne existante
   // (`enEdition`) est de toute facon reservee a l'administrateur, qui garde la main.
-  // On teste le ROLE et non un droit : la demande nomme le profil, et un futur droit
-  // accorde au magasinier ne doit pas rouvrir ce champ par effet de bord.
-  const dateVerrouillee = !enEdition && user?.role === 'MAGASINIER';
+  // On teste le ROLE et non un droit : la demande nomme les profils, et un futur droit
+  // accorde a l'un d'eux ne doit pas rouvrir ce champ par effet de bord.
+  const dateVerrouillee =
+    !enEdition && (user?.role === 'MAGASINIER' || user?.role === 'SALES_ADMIN');
 
   function update(key: keyof typeof form, value: string) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -949,13 +951,13 @@ function MovementFormModal({
             type="date"
             value={form.movementDate}
             onChange={(e) => update('movementDate', e.target.value)}
-            // D31 : le magasinier ne choisit pas la date d'un NOUVEAU mouvement, elle est
-            // attribuee automatiquement (le jour meme). Il saisit l'entree/sortie au moment
-            // ou elle a lieu ; antidater une ecriture fausserait l'historique et le stock
-            // valorise a une date donnee. L'administrateur, lui, garde la main pour
-            // corriger apres coup.
+            // D31 : magasinier et Administration des ventes ne choisissent pas la date
+            // d'un NOUVEAU mouvement, elle est attribuee automatiquement (le jour meme).
+            // Ils saisissent l'entree/sortie au moment ou elle a lieu ; antidater une
+            // ecriture fausserait l'historique et le stock valorise a une date donnee.
+            // L'administrateur, lui, garde la main pour corriger apres coup.
             disabled={dateVerrouillee}
-            title={dateVerrouillee ? 'Date attribuée automatiquement (profil Magasinier)' : undefined}
+            title={dateVerrouillee ? 'Date attribuée automatiquement (le jour même)' : undefined}
             required
           />
         </Field>

@@ -91,14 +91,16 @@ router.post('/', requirePermission('movement:write'), async (req, res) => {
   if (input.type === MoveTypeCode.AJUSTEMENT && !can(req.user!.role, 'movement:adjust')) {
     throw forbidden("Le mouvement d'AJUSTEMENT est réservé à l'administrateur");
   }
-  // D31 : le Magasinier ne choisit pas la date d'un nouveau mouvement, elle est
-  // ATTRIBUEE automatiquement (le jour meme). Le champ est desactive dans le formulaire,
-  // mais un champ desactive ne protege rien : n'importe quel appel direct a l'API
-  // pourrait antidater une ecriture et fausser l'historique et le stock valorise a une
-  // date donnee. On ignore donc la date recue pour ce profil, sans refuser la requete
-  // (la saisie reste possible, c'est la date qui n'est pas negociable).
-  const movementDate =
-    req.user!.role === 'MAGASINIER' ? new Date() : new Date(input.movementDate);
+  // D31 : le Magasinier et l'Administration des ventes ne choisissent pas la date d'un
+  // nouveau mouvement, elle est ATTRIBUEE automatiquement (le jour meme), comme pour
+  // toute saisie "magasinier". Le champ est desactive dans le formulaire, mais un champ
+  // desactive ne protege rien : n'importe quel appel direct a l'API pourrait antidater
+  // une ecriture et fausser l'historique et le stock valorise a une date donnee. On
+  // ignore donc la date recue pour ces profils, sans refuser la requete (la saisie reste
+  // possible, c'est la date qui n'est pas negociable).
+  const dateAttribueeAuto =
+    req.user!.role === 'MAGASINIER' || req.user!.role === 'SALES_ADMIN';
+  const movementDate = dateAttribueeAuto ? new Date() : new Date(input.movementDate);
   const move = await createMovement({ ...input, movementDate }, req.user!.id);
   res.status(201).json(move);
 });

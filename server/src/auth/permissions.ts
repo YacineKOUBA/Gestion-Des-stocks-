@@ -31,8 +31,8 @@ import type { RoleCode } from '@prisma/client';
  *                          demande de la direction generale : l'ajustement corrige le
  *                          stock hors de tout flux reel (ni entree ni sortie
  *                          justifiee), il ne doit donc etre saisi que par l'admin.
- *                          Distinct de `movement:write` : un magasinier saisit les
- *                          autres types. La cloture d'inventaire genere aussi des
+ *                          Distinct de `movement:write` : magasinier et SALES_ADMIN
+ *                          saisissent les autres types. La cloture d'inventaire genere aussi des
  *                          AJUSTEMENT, mais elle passe par `inventory:decide`.
  * - `inventory:count`     saisie des quantites comptees (droit du magasinier)
  * - `inventory:write`      creation d'une campagne, generation des lignes
@@ -161,8 +161,14 @@ const TOP_MANAGEMENT_PERMISSIONS: Permission[] = [
 /**
  * SALES_ADMIN : administration des ventes (D19).
  *
- * Ecrans : etat de stock, articles, mouvement, lots et peremption en LECTURE SEULE,
- * Reservation en lecture/ecriture, Prets/Emprunts en lecture/ecriture.
+ * Ecrans : etat de stock, articles, lots et peremption en LECTURE SEULE ;
+ * Mouvement en lecture/ECRITURE (saisie seulement, comme MAGASINIER) ;
+ * Reservation en lecture/ecriture ; Prets/Emprunts en lecture/ecriture.
+ *
+ * `movement:write` lui est accorde pour la SAISIE uniquement : il n'a ni
+ * `movement:revise` (annuler/reactiver/supprimer), ni `movement:edit` (corriger une
+ * ligne), ni `movement:adjust` (AJUSTEMENT reserve a l'administrateur). Comme pour
+ * MAGASINIER, la date d'un mouvement qu'il saisit est attribuee automatiquement.
  *
  * Sur Reservation il peut creer et annuler, mais PAS valider : la validation
  * transforme les mouvements de blocage en SORTIES et autorise donc une sortie
@@ -181,6 +187,7 @@ const SALES_ADMIN_PERMISSIONS: Permission[] = [
   'stock:read',
   'article:read',
   'movement:read',
+  'movement:write',
   'lot:read',
   'referential:read',
   'loan:read',
