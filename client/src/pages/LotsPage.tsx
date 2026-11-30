@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { articlesApi, lotsApi } from '../services/endpoints';
+import { articlesApi, lotsApi, referentialApi } from '../services/endpoints';
 import { errorMessage, useAsync } from '../hooks/useAsync';
 import { Card, ErrorMessage, Field, LotFlagBadge, Modal, PageHeader, SearchSelect, Spinner } from '../components/ui';
 import { DataTable, type Column } from '../components/DataTable';
@@ -15,21 +15,28 @@ const FLAGS: LotFlagCode[] = ['PERIME', 'ORANGE', 'JAUNE', 'VERT'];
 export function LotsPage() {
   const { can } = useAuth();
   const [flag, setFlag] = useState('');
+  const [familyId, setFamilyId] = useState('');
   const [search, setSearch] = useState('');
+  const [expiryFrom, setExpiryFrom] = useState('');
+  const [expiryTo, setExpiryTo] = useState('');
   // Les lots dont le stock est a ZERO sont masques par defaut (epuises), y compris les
   // lots neufs pas encore receptionnes. L'admin les affiche pour les consulter ou les
   // supprimer ; l'état de la case est la seule source de verite.
   const [includeExhausted, setIncludeExhausted] = useState(false);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<Lot | null>(null);
+  const families = useAsync(() => referentialApi.families(), [], { label: 'Familles' });
   const lots = useAsync(
     () =>
       lotsApi.list({
         flag: flag || undefined,
+        familyId: familyId ? Number(familyId) : undefined,
         search: search.trim() || undefined,
+        expiryFrom: expiryFrom || undefined,
+        expiryTo: expiryTo || undefined,
         includeExhausted,
       }),
-    [flag, search, includeExhausted],
+    [flag, familyId, search, expiryFrom, expiryTo, includeExhausted],
   );
 
   // Suppression definitive, alignee sur la regle serveur : autorisee seulement si le
@@ -133,7 +140,7 @@ export function LotsPage() {
         <div className="filters">
           <input
             type="search"
-            placeholder="Rechercher par n° de lot, code ou désignation article…"
+            placeholder="Rechercher par n° de lot, code ou désignation article (1 ou 2)…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -145,6 +152,22 @@ export function LotsPage() {
               </option>
             ))}
           </select>
+          <select value={familyId} onChange={(e) => setFamilyId(e.target.value)}>
+            <option value="">Toutes les familles</option>
+            {families.data?.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+          <label className="filter-date" title="Période sur la date de péremption">
+            <span>Du</span>
+            <input type="date" value={expiryFrom} onChange={(e) => setExpiryFrom(e.target.value)} />
+          </label>
+          <label className="filter-date" title="Période sur la date de péremption">
+            <span>Au</span>
+            <input type="date" value={expiryTo} onChange={(e) => setExpiryTo(e.target.value)} />
+          </label>
           <label className="filter-check">
             <input
               type="checkbox"

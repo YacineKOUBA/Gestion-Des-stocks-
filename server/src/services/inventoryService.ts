@@ -148,22 +148,38 @@ export async function validateLine(
   lineId: bigint,
   decision: InventoryDecision,
   lossReason: string | undefined,
+  lotIdFourni: number | null | undefined,
   userId: number,
   confirmToken?: string | null,
 ) {
   const line = await prisma.inventoryLine.findUnique({
     where: { id: lineId },
-    include: { inventory: true },
+    include: { inventory: true, article: { select: { isLotTracked: true } } },
   });
   if (!line) throw notFound('Ligne d’inventaire introuvable');
   if (line.inventory.status === 'CLOTUREE') throw badRequest('Campagne déjà clôturée');
   if (line.variance === null) throw badRequest('Quantité comptée manquante');
 
+  // Le lot saisi a l'etape de validation fait foi : il corrige une ligne qui n'en
+  // avait pas (article devenu suivi par lot) ou confirme celui de la ligne. Pour un
+  // article non lot-trace, le champ reste facultatif et on garde celui de la ligne.
+  const lotId = lotIdFourni ?? line.lotId ?? null;
+  if (line.article.isLotTracked && !lotId) {
+    throw badRequest('Le lot est obligatoire pour valider un article suivi par lot.');
+  }
+  if (lotId != null) {
+    const lot = await prisma.lot.findFirst({
+      where: { id: lotId, articleId: line.articleId },
+      select: { id: true },
+    });
+    if (!lot) throw badRequest('Le lot sélectionné n’appartient pas à cet article.');
+  }
+
   const variance = toNumber(line.variance);
   if (variance === 0) {
     await prisma.inventoryLine.update({
       where: { id: lineId },
-      data: { status: 'VALIDE', validatedBy: userId, validatedAt: new Date() },
+      data: { status: 'VALIDE', lotId, validatedBy: userId, validatedAt: new Date() },
     });
     await audit(userId, 'VALIDATION', 'inventory_line', String(lineId), { ecart: 0 });
     return { variance: 0 };
@@ -179,7 +195,7 @@ export async function validateLine(
       {
         type,
         articleId: line.articleId,
-        lotId: line.lotId,
+        lotId,
         locationId: line.locationId,
         depotId: line.inventory.depotId!,
         movementDate: new Date(),
@@ -200,6 +216,7 @@ export async function validateLine(
       data: {
         status: 'VALIDE',
         decision,
+        lotId,
         lossReason: decision === InventoryDecision.PERTE ? lossReason : null,
         movementId: (move as { id: bigint }).id,
         validatedBy: userId,

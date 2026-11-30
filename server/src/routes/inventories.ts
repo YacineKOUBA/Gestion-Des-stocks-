@@ -51,6 +51,7 @@ router.post('/:id/lines/:lineId/validate', requirePermission('inventory:decide')
       lineId,
       data.decision,
       data.lossReason ?? undefined,
+      data.lotId ?? null,
       req.user!.id,
       data.confirmToken ?? null,
     ),

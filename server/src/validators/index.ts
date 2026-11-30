@@ -87,6 +87,10 @@ export const inventoryCountSchema = z.object({
 export const inventoryValidateSchema = z.object({
   decision: z.nativeEnum(InventoryDecision),
   lossReason: z.string().max(150).nullish(),
+  // Lot de la ligne à valider. Obligatoire quand l'article est suivi par lot ;
+  // le service refuse explicitement si la ligne n'en a pas. Facultatif sinon.
+  // Accepte null/undefined pour les articles non lot-tracés.
+  lotId: z.number().int().positive().nullish(),
   // D20, decision 4 : la cloture d'inventaire retire du stock (PERTE, ou
   // AJUSTEMENT negatif), elle est donc soumise au controle d'empietement.
   confirmToken: z.string().max(4000).nullish(),

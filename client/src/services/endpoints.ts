@@ -182,7 +182,7 @@ export const movementsApi = {
 };
 
 export const lotsApi = {
-  list: (filters: { flag?: string; articleId?: number; search?: string; includeExhausted?: boolean } = {}) =>
+  list: (filters: { flag?: string; articleId?: number; familyId?: number; search?: string; expiryFrom?: string; expiryTo?: string; includeExhausted?: boolean } = {}) =>
     request<Lot[]>('/lots', { query: { ...filters, includeExhausted: filters.includeExhausted ? 'true' : undefined } }),
   create: (payload: { articleId: number; lotNumber: string; fabricDate?: string | null; expiryDate?: string | null; unitPrice?: number | null; observation?: string | null }) =>
     request<Lot>('/lots', { method: 'POST', body: payload }),
@@ -201,8 +201,11 @@ export const inventoriesApi = {
     request<{ created: number }>(`/inventories/${id}/populate`, { method: 'POST', body: { depotId } }),
   countLine: (id: string, lineId: string, payload: { qtyCounted: number }) =>
     request(`/inventories/${id}/lines/${lineId}/count`, { method: 'POST', body: payload }),
-  validateLine: (id: string, lineId: string, payload: { decision: InventoryDecision; lossReason?: string; confirmToken?: string | null }) =>
-    request(`/inventories/${id}/lines/${lineId}/validate`, { method: 'POST', body: payload }),
+  validateLine: (
+    id: string,
+    lineId: string,
+    payload: { decision: InventoryDecision; lossReason?: string; lotId?: number | null; confirmToken?: string | null },
+  ) => request(`/inventories/${id}/lines/${lineId}/validate`, { method: 'POST', body: payload }),
   close: (id: string) => request<Inventory>(`/inventories/${id}/close`, { method: 'POST' }),
   delete: (id: string) => request<{ success: boolean }>(`/inventories/${id}`, { method: 'DELETE' }),
 };

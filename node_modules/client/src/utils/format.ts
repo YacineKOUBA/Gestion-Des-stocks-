@@ -46,6 +46,23 @@ export function formatDateTime(value: string | null | undefined): string {
   return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
+/**
+ * Date d'exploitation du mouvement + heure REELLE de sa saisie.
+ * `movementDate` est stockee en DATE (sans heure) : son heure est toujours minuit,
+ * soit 01:00 a l'ecran en UTC+1. L'instant de creation (`createdAt`) porte la vraie
+ * heure ; on l'utilise uniquement pour l'heure, la date reste celle du mouvement.
+ */
+export function formatMovementDateTime(
+  movementDate: string | null | undefined,
+  createdAt: string | null | undefined,
+): string {
+  const date = formatDate(movementDate);
+  if (date === '—' || !createdAt) return date;
+  const d = new Date(createdAt);
+  if (Number.isNaN(d.getTime())) return date;
+  return `${date} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
 export function todayInput(): string {
   return new Date().toISOString().slice(0, 10);
 }

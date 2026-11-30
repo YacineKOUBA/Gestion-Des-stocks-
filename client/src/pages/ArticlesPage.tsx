@@ -61,6 +61,7 @@ export function ArticlesPage() {
   const { can } = useAuth();
   const [search, setSearch] = useState('');
   const [categoryId, setCategoryId] = useState('');
+  const [familyId, setFamilyId] = useState('');
   const [editing, setEditing] = useState<Article | 'new' | null>(null);
   const [pageSize, setPageSize] = useState(PAGE_SIZE_DEFAULT);
   const [offset, setOffset] = useState(0);
@@ -82,15 +83,22 @@ export function ArticlesPage() {
   }
 
   const categories = useAsync(() => referentialApi.categories(), [], { label: 'Catégories' });
+  const families = useAsync(() => referentialApi.families(), [], { label: 'Familles' });
+
+  const familyOptions = categoryId
+    ? (families.data ?? []).filter((f) => f.categoryId === Number(categoryId))
+    : (families.data ?? []);
+
   const articles = useAsync(
     () =>
       articlesApi.listPaged({
         search: search || undefined,
         categoryId: categoryId ? Number(categoryId) : undefined,
+        familyId: familyId ? Number(familyId) : undefined,
         limit: pageSize,
         offset,
       }),
-    [search, categoryId, pageSize, offset],
+    [search, categoryId, familyId, pageSize, offset],
   );
 
   // Un changement de filtre ou de taille de page doit revenir au début de la liste.
@@ -99,6 +107,15 @@ export function ArticlesPage() {
       setter(value);
       setOffset(0);
     };
+  }
+
+  function handleCategoryChange(value: string) {
+    setCategoryId(value);
+    if (value) {
+      const fam = (families.data ?? []).find((f) => f.id === Number(familyId));
+      if (fam && fam.categoryId !== Number(value)) setFamilyId('');
+    }
+    setOffset(0);
   }
 
   const total = articles.data?.total ?? 0;
@@ -135,10 +152,8 @@ export function ArticlesPage() {
     { key: 'category', header: 'Catégorie', render: (a) => a.category?.label ?? '—' },
     { key: 'family', header: 'Famille', render: (a) => a.family?.label ?? '—' },
     { key: 'emploiGd', header: 'Emploi GD', render: (a) => a.emploiGd ?? '—' },
-    { key: 'sourceAchat', header: "Source d'achat", render: (a) => a.sourceAchat ?? '—' },
     { key: 'origin', header: 'Origine', render: (a) => a.origin?.label ?? '—' },
     { key: 'fabricant', header: 'Fabricant', render: (a) => a.fabricant ?? '—' },
-    { key: 'application', header: 'Application', render: (a) => a.application ?? '—' },
     { key: 'unit', header: 'Unité de mesure', render: (a) => a.unit?.code ?? '—' },
     { key: 'packaging', header: 'Conditionnement', render: (a) => a.packaging?.label ?? '—' },
     {
@@ -170,11 +185,19 @@ export function ArticlesPage() {
             value={search}
             onChange={(e) => applyFilter(setSearch)(e.target.value)}
           />
-          <select value={categoryId} onChange={(e) => applyFilter(setCategoryId)(e.target.value)}>
+          <select value={categoryId} onChange={(e) => handleCategoryChange(e.target.value)}>
             <option value="">Toutes les catégories</option>
             {categories.data?.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.label}
+              </option>
+            ))}
+          </select>
+          <select value={familyId} onChange={(e) => applyFilter(setFamilyId)(e.target.value)}>
+            <option value="">Toutes les familles</option>
+            {familyOptions.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.label}
               </option>
             ))}
           </select>

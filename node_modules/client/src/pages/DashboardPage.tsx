@@ -8,10 +8,16 @@ import type { Loan } from '../types';
 import { formatDate, formatNumber } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
 
+// Affichage temporairement désactivé jusqu'à nouvel ordre.
+const SHOW_STOCK_ALERTS = false;
+
 export function DashboardPage() {
   const { can } = useAuth();
   const kpis = useAsync(() => dashboardApi.kpis(), []);
-  const alerts = useAsync(() => dashboardApi.alerts(), []);
+  const alerts = useAsync(
+    () => (SHOW_STOCK_ALERTS ? dashboardApi.alerts() : Promise.resolve(null)),
+    [SHOW_STOCK_ALERTS],
+  );
   const flags = useAsync(() => dashboardApi.lotsFlags(), []);
   // D17 : la carte des prets n'est interrogee que si le profil y a droit, sinon
   // l'appel echouerait en 403 et afficherait une erreur sur le tableau de bord.
@@ -70,27 +76,29 @@ export function DashboardPage() {
         </div>
       ) : null}
 
-      <div className="grid-2">
-        <Card title="Alertes de stock">
-          {alerts.error ? <ErrorMessage message={alerts.error} /> : null}
-          {alerts.loading && !alerts.data ? (
-            <Spinner />
-          ) : alerts.data && alerts.data.stock.length > 0 ? (
-            <ul className="alert-list">
-              {alerts.data.stock.map((row) => (
-                <li key={row.articleId}>
-                  <Link to="/articles" className="strong">
-                    {row.code}
-                  </Link>
-                  <span className="grow">{row.designation}</span>
-                  <Badge tone={observationTone[row.observation] ?? 'neutral'}>{row.observation}</Badge>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="empty">Aucune alerte de stock.</p>
-          )}
-        </Card>
+      <div className={SHOW_STOCK_ALERTS ? 'grid-2' : undefined}>
+        {SHOW_STOCK_ALERTS ? (
+          <Card title="Alertes de stock">
+            {alerts.error ? <ErrorMessage message={alerts.error} /> : null}
+            {alerts.loading && !alerts.data ? (
+              <Spinner />
+            ) : alerts.data && alerts.data.stock.length > 0 ? (
+              <ul className="alert-list">
+                {alerts.data.stock.map((row) => (
+                  <li key={row.articleId}>
+                    <Link to="/articles" className="strong">
+                      {row.code}
+                    </Link>
+                    <span className="grow">{row.designation}</span>
+                    <Badge tone={observationTone[row.observation] ?? 'neutral'}>{row.observation}</Badge>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="empty">Aucune alerte de stock.</p>
+            )}
+          </Card>
+        ) : null}
 
         <Card title="Lots proches de la péremption">
           {flags.error ? <ErrorMessage message={flags.error} /> : null}

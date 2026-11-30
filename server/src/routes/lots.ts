@@ -12,9 +12,28 @@ import { requirePermission } from '../middlewares/permissions';
 
 const router = Router();
 
+/**
+ * Borne de periode sur une colonne DATE (Prisma la renvoie a minuit UTC). On construit
+ * la date en UTC explicite pour ne pas decaler d'un jour selon le fuseau du serveur.
+ * La borne haute inclut la journee entiere.
+ */
+function borneDate(raw: unknown, finDeJournee: boolean, libelle: string): Date | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const value = raw.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw badRequest(`${libelle} doit etre une date au format AAAA-MM-JJ`);
+  }
+  const d = new Date(`${value}T${finDeJournee ? '23:59:59.999' : '00:00:00.000'}Z`);
+  if (Number.isNaN(d.getTime())) throw badRequest(`${libelle} invalide`);
+  return d;
+}
+
 router.get('/', requirePermission('lot:read'), async (req, res) => {
   const flag = req.query.flag as string | undefined;
   const articleId = req.query.articleId ? Number(req.query.articleId) : undefined;
+  const familyId = req.query.familyId ? Number(req.query.familyId) : undefined;
+  const from = borneDate(req.query.expiryFrom, false, 'Date de péremption Du');
+  const to = borneDate(req.query.expiryTo, true, 'Date de péremption Au');
   const search = (req.query.search as string | undefined)?.trim();
   // includeExhausted : les lots a stock ZERO restent masques par defaut. Les operations
   // qui font entrer du stock (reception, retour, inventaire, ajustement positif) doivent
@@ -32,18 +51,41 @@ router.get('/', requirePermission('lot:read'), async (req, res) => {
     );
   }
 
+  // La famille et la recherche sont combinees en AND via un tableau : la recherche
+  // est un OR (n° de lot OU code/désignation 1/2) qu'il ne faut pas ecraser avec le
+  // filtre d'article de la famille.
+  const and: Prisma.LotWhereInput[] = [];
+  if (familyId) and.push({ article: { familyId } });
+  if (from || to) {
+    and.push({
+      expiryDate: {
+        not: null,
+        ...(from ? { gte: from } : {}),
+        ...(to ? { lte: to } : {}),
+      },
+    });
+  }
+  if (search) {
+    and.push({
+      OR: [
+        { lotNumber: { contains: search, mode: 'insensitive' } },
+        {
+          article: {
+            OR: [
+              { code: { contains: search, mode: 'insensitive' } },
+              { designation: { contains: search, mode: 'insensitive' } },
+              { designation2: { contains: search, mode: 'insensitive' } },
+            ],
+          },
+        },
+      ],
+    });
+  }
+
   const where = {
     ...(articleId ? { articleId } : {}),
     ...(flag ? { expiryDate: { not: null, ...bornes!.expiryDate } } : {}),
-    ...(search
-      ? {
-          OR: [
-            { lotNumber: { contains: search, mode: 'insensitive' as const } },
-            { article: { code: { contains: search, mode: 'insensitive' as const } } },
-            { article: { designation: { contains: search, mode: 'insensitive' as const } } },
-          ],
-        }
-      : {}),
+    ...(and.length > 0 ? { AND: and } : {}),
   };
 
   const lots = await prisma.lot.findMany({

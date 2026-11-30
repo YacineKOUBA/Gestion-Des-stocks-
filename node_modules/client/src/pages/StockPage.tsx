@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { stockApi } from '../services/endpoints';
+import { useMemo, useState } from 'react';
+import { referentialApi, stockApi } from '../services/endpoints';
 import { useAsync } from '../hooks/useAsync';
 import { Badge, Card, ErrorMessage, Modal, PageHeader, Spinner, observationTone } from '../components/ui';
 import { DataTable, type Column } from '../components/DataTable';
@@ -11,12 +11,29 @@ export function StockPage() {
   const [search, setSearch] = useState('');
   const [depotId, setDepotId] = useState('');
   const [categoryId, setCategoryId] = useState('');
+  const [familyId, setFamilyId] = useState('');
   const [group, setGroup] = useState<'article' | 'full'>('article');
   const [selectedArticle, setSelectedArticle] = useState<number | null>(null);
   // const [selectedThreshold, setSelectedThreshold] = useState<ThresholdRow | null>(null);
 
   const depots = useAsync(() => stockApi.depots(), [], { label: 'Dépôts' });
   const categories = useAsync(() => stockApi.categories(), [], { label: 'Catégories' });
+  const families = useAsync(() => referentialApi.families(), [], { label: 'Familles' });
+
+  // Familles proposées : celles de la catégorie choisie, sinon toutes.
+  const familyOptions = useMemo(() => {
+    const all = families.data ?? [];
+    if (!categoryId) return all;
+    return all.filter((f) => f.categoryId === Number(categoryId));
+  }, [families.data, categoryId]);
+
+  function handleCategoryChange(value: string) {
+    setCategoryId(value);
+    if (!value) return;
+    const fam = (families.data ?? []).find((f) => f.id === Number(familyId));
+    if (fam && fam.categoryId !== Number(value)) setFamilyId('');
+  }
+
   const rows = useAsync(
     () =>
       stockApi.rows({
@@ -24,8 +41,9 @@ export function StockPage() {
         search: search || undefined,
         depotId: depotId ? Number(depotId) : undefined,
         categoryId: categoryId ? Number(categoryId) : undefined,
+        familyId: familyId ? Number(familyId) : undefined,
       }),
-    [group, search, depotId, categoryId],
+    [group, search, depotId, categoryId, familyId],
   );
 
   const columns: Column<StockRow>[] = [
@@ -84,11 +102,19 @@ export function StockPage() {
               </option>
             ))}
           </select>
-          <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+          <select value={categoryId} onChange={(e) => handleCategoryChange(e.target.value)}>
             <option value="">Toutes les catégories</option>
             {categories.data?.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.label}
+              </option>
+            ))}
+          </select>
+          <select value={familyId} onChange={(e) => setFamilyId(e.target.value)}>
+            <option value="">Toutes les familles</option>
+            {familyOptions.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.label}
               </option>
             ))}
           </select>

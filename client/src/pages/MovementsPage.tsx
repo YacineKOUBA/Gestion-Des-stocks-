@@ -23,7 +23,7 @@ import type {
   LinkedMovementConfirmation,
   ReservationOverlapConfirmation,
 } from '../types';
-import { formatDate, formatNumber, todayInput, toNumberOrNull } from '../utils/format';
+import { formatMovementDateTime, formatNumber, todayInput, toNumberOrNull } from '../utils/format';
 import { articleSearchOptions, partnerSearchOptions } from '../utils/searchOptions';
 
 // PERTE est volontairement absent : le mouvement de perte n'est plus propose ni
@@ -317,7 +317,7 @@ export function MovementsPage() {
       // est le rang absolu de la ligne, et `total - rang` remonte vers 1 pour l'ancien.
       render: (_m, index) => formatNumber(total - (offset + index)),
     },
-    { key: 'movementDate', header: 'Date', render: (m) => formatDate(m.movementDate) },
+    { key: 'movementDate', header: 'D&H', render: (m) => formatMovementDateTime(m.movementDate, m.createdAt) },
     { key: 'type', header: 'Type', render: (m) => moveTypeLabel(m.type?.code) },
     { key: 'article', header: 'Article', render: (m) => (m.article ? `${m.article.code} — ${m.article.designation}` : '—') },
     { key: 'depot', header: 'Dépôt', render: (m) => m.depot?.label ?? '—' },

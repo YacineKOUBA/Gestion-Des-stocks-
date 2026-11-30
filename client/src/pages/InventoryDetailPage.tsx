@@ -1,9 +1,9 @@
 import { useState, useRef, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { inventoriesApi } from '../services/endpoints';
+import { inventoriesApi, articlesApi, lotsApi } from '../services/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { errorMessage, useAsync } from '../hooks/useAsync';
-import { Badge, Card, ErrorMessage, Field, Modal, PageHeader, Spinner } from '../components/ui';
+import { Badge, Card, ErrorMessage, Field, Modal, PageHeader, SearchSelect, Spinner } from '../components/ui';
 import { DataTable, type Column } from '../components/DataTable';
 import { OverlapConfirm } from '../components/OverlapConfirm';
 import { overlapConfirmation } from '../services/api';
@@ -294,17 +294,35 @@ function ValidateModal({
 }) {
   const [decision, setDecision] = useState<InventoryDecision>('AJUSTEMENT');
   const [lossReason, setLossReason] = useState('');
+  const [lotId, setLotId] = useState(line.lotId != null ? String(line.lotId) : '');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   // D20 : un AJUSTEMENT negatif ou une PERTE retire du stock, donc peut empieter.
   const [overlap, setOverlap] = useState<ReservationOverlapConfirmation | null>(null);
   const dernierPayload = useRef<Parameters<typeof inventoriesApi.validateLine>[2] | null>(null);
 
+  // On determine si l'article est suivi par lot. La ligne peut ne pas embarquer
+  // `isLotTracked`, on recharge donc l'article ; tant que c'est inconnu, on reste
+  // permissif côté UI (le serveur tranche de toute façon).
+  const articleInfo = useAsync(() => articlesApi.get(line.articleId), [line.articleId]);
+  const lotTracked = articleInfo.data?.isLotTracked === true;
+
+  // Lots de l'article, y compris épuisés : un écart peut porter sur un lot à zéro.
+  const lots = useAsync(
+    () => (lotTracked ? lotsApi.list({ articleId: line.articleId, includeExhausted: true }) : Promise.resolve([])),
+    [line.articleId, lotTracked],
+  );
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (lotTracked && !lotId) {
+      setError('Le lot est obligatoire pour un article suivi par lot.');
+      return;
+    }
     await envoyer({
       decision,
       lossReason: decision === 'PERTE' ? lossReason : undefined,
+      lotId: lotId ? Number(lotId) : null,
     });
   }
 
@@ -334,6 +352,24 @@ function ValidateModal({
           <br />
             Écart : <Qty value={line.variance} />
         </p>
+        <Field
+          label={lotTracked ? 'Lot (obligatoire)' : 'Lot'}
+          hint={
+            lotTracked
+              ? "Article suivi par lot : sélectionnez le lot de l'écart."
+              : "Facultatif pour un article non suivi par lot."
+          }
+        >
+          <SearchSelect
+            options={(lots.data ?? []).map((l) => ({
+              id: l.id,
+              label: l.exhausted ? `${l.lotNumber} (épuisé)` : l.lotNumber,
+            }))}
+            value={lotId ? Number(lotId) : null}
+            onChange={(id) => setLotId(id ? String(id) : '')}
+            placeholder={articleInfo.loading ? 'Chargement…' : 'Sélectionner un lot…'}
+          />
+        </Field>
         <Field label="Décision">
           <select value={decision} onChange={(e) => setDecision(e.target.value as InventoryDecision)}>
             <option value="AJUSTEMENT">AJUSTEMENT</option>
