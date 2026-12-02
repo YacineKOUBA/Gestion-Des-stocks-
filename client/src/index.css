@@ -1744,3 +1744,110 @@ input[type='radio'] {
     animation: spin 2s linear infinite !important;
   }
 }
+
+/* ===== Couleurs semantiques : drapeaux, quantites et statuts ===== */
+
+.btn-success {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+}
+.btn-success:hover {
+  background: var(--green-dark);
+  border-color: var(--green-dark);
+}
+
+.qty-in {
+  color: var(--green);
+}
+.qty-out {
+  color: var(--red-dark);
+}
+
+.kpi-green {
+  border-left-color: var(--green);
+}
+.kpi-red {
+  border-left-color: var(--red);
+}
+.kpi-orange {
+  border-left-color: var(--orange);
+}
+.kpi-info {
+  border-left-color: var(--info);
+}
+
+.badge-green {
+  background: var(--green-bg);
+  color: var(--green);
+  border-color: transparent;
+}
+.badge-red {
+  background: var(--red-bg);
+  color: var(--red);
+  border-color: transparent;
+}
+.badge-orange {
+  background: var(--orange-bg);
+  color: var(--orange);
+  border-color: transparent;
+}
+.badge-yellow {
+  background: var(--yellow-bg);
+  color: var(--yellow);
+  border-color: transparent;
+}
+.badge-info {
+  background: var(--info-bg);
+  color: var(--info);
+  border-color: transparent;
+}
+.badge-neutral {
+  background: var(--neutral-bg);
+  color: var(--neutral);
+  border-color: transparent;
+}
+
+.alert-success {
+  background: var(--green-bg);
+  color: var(--green-dark);
+  border-left-color: var(--green);
+}
+.alert-warning {
+  background: var(--orange-bg);
+  color: var(--orange);
+  border-left-color: var(--orange);
+}
+.load-failure {
+  border-left-color: var(--yellow);
+}
+
+/* Drapeaux de peremption : echelle PERIME / ORANGE / JAUNE / VERT */
+.lot-flag {
+  text-shadow:
+    -1px -1px 0 #000,
+    1px -1px 0 #000,
+    -1px 1px 0 #000,
+    1px 1px 0 #000;
+}
+.lot-flag-perime,
+.lot-flag-rouge {
+  background: #b91c1c;
+  color: #fff;
+}
+.lot-flag-orange {
+  background: #ea580c;
+  color: #fff;
+}
+.lot-flag-jaune {
+  background: #ffff00;
+  color: #fff;
+}
+.lot-flag-vert {
+  background: #15803d;
+  color: #fff;
+}
+.lot-flag-unknown {
+  background: #4b5563;
+  color: #fff;
+}
