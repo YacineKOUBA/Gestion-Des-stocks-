@@ -1626,3 +1626,121 @@ input[type='radio'] {
   color: var(--muted);
   border-color: var(--border);
 }
+
+/* ===== Phase 4 : fluidite, clavier, tactile, responsive ===== */
+
+/* Focus clavier visible partout */
+:where(a, button, [role='button'], .tab, .search-select-option):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Micro-interactions : transform / opacite uniquement */
+.btn-primary:hover,
+.btn-danger-solid:hover,
+.btn-success:hover {
+  transform: translateY(-1px);
+}
+.btn:active,
+.icon-button:active {
+  transform: translateY(1px) scale(0.99);
+}
+
+/* Apparition des modales */
+@keyframes ui-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes ui-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.modal-backdrop {
+  animation: ui-fade-in var(--duration-fast) var(--ease);
+}
+.modal {
+  animation: ui-pop-in var(--duration) var(--ease);
+}
+
+/* Chargement existant */
+.spinner {
+  width: 30px;
+  height: 30px;
+  border-width: 3px;
+}
+
+/* Tablette / mobile : zones tactiles >= 44 px */
+@media (max-width: 968px) {
+  .sidebar {
+    width: min(280px, 82vw);
+    transition: transform var(--duration-slow) var(--ease);
+  }
+  .nav-link {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .mobile-menu-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .btn {
+    min-height: 44px;
+    padding: 10px 14px;
+  }
+  .btn-small {
+    min-height: 40px;
+  }
+  .icon-button,
+  .password-toggle {
+    width: 44px;
+    height: 44px;
+  }
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    min-height: 44px;
+  }
+  input[type='checkbox'],
+  input[type='radio'] {
+    width: 22px;
+    height: 22px;
+  }
+  .modal {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .content {
+    padding: 12px;
+  }
+  .data-table {
+    font-size: 13px;
+  }
+}
+
+/* Accessibilite : mouvement reduit */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .spinner {
+    animation: spin 2s linear infinite !important;
+  }
+}
