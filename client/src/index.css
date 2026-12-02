@@ -1491,3 +1491,138 @@ input[type='radio'] {
 .load-failure {
   border-left-color: var(--primary);
 }
+
+/* ===== Phase 3 : donnees, tableaux, KPI, niveaux et etats vides ===== */
+
+/* Tableaux : densite, entete lisible, survol rouge doux */
+.table-wrap {
+  border-radius: var(--radius);
+}
+.data-table {
+  font-size: 13.5px;
+}
+.data-table th {
+  padding: 11px 12px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-strong);
+  color: var(--text);
+  font-weight: 700;
+}
+.data-table td {
+  padding: 10px 12px;
+  vertical-align: middle;
+}
+.data-table tbody tr {
+  transition: background-color var(--duration-fast) var(--ease);
+}
+.data-table tbody tr:hover {
+  background: #fff7f8;
+}
+.data-table tr.expanded-row > td,
+.data-table tr.expanded-row:hover > td {
+  background: var(--surface-2);
+}
+.data-table th.right,
+.data-table td.right {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.data-table td.col-item {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+/* Quantites : entree neutre fonce, sortie rouge */
+.qty-in {
+  color: var(--text);
+}
+.qty-out {
+  color: var(--primary);
+}
+
+/* Etats vides */
+.empty {
+  margin: 4px 0;
+  padding: 28px 16px;
+  background: var(--surface-2);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  font-size: 13.5px;
+}
+
+/* Cartes KPI : valeur mise en avant, variations en rouge/noir */
+.kpi {
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  transition:
+    transform var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease);
+}
+.kpi:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+.kpi-value {
+  font-size: 26px;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.kpi-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.kpi-green {
+  border-left-color: var(--text);
+}
+.kpi-red {
+  border-left-color: var(--primary);
+}
+.kpi-orange {
+  border-left-color: #e9b6bf;
+}
+.kpi-info {
+  border-left-color: var(--muted);
+}
+
+/* Niveaux / drapeaux : intensite de rouge, neutres pour le calme */
+.badge::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: 1px;
+  opacity: 0.85;
+}
+.lot-flag {
+  border: 1px solid transparent;
+  text-shadow: none;
+}
+.lot-flag-perime,
+.lot-flag-rouge {
+  background: var(--primary-dark);
+  color: #fff;
+}
+.lot-flag-orange {
+  background: #d95567;
+  color: #fff;
+}
+.lot-flag-jaune {
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  border-color: #f3c6ce;
+}
+.lot-flag-vert {
+  background: #f4f4f5;
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+.lot-flag-unknown {
+  background: var(--neutral-bg);
+  color: var(--muted);
+  border-color: var(--border);
+}
