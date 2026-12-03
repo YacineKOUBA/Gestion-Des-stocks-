@@ -74,7 +74,7 @@ export async function assertNoNegativeStock(
     user: userId,
   };
 
-  const { verifyConfirmToken } = await import('../utils/confirmToken');
+  const { verifyConfirmToken } = await import('../utils/confirmToken.js');
   if (verifyConfirmToken(input.confirmToken, payload)) {
     // Autorisé explicitement par l'utilisateur
     return;
@@ -102,7 +102,7 @@ export async function assertNoNegativeStock(
     confirmToken,
   };
 
-  const { conflict: conflictErr } = await import('../utils/apiError');
+  const { conflict: conflictErr } = await import('../utils/apiError.js');
   throw conflictErr(conflict.message, {
     code: 'STOCK_NEGATIF_A_CONFIRMATION',
     confirmation: conflict,
