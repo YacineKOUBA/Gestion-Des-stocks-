@@ -46,6 +46,10 @@ export function StockPage() {
     [group, search, depotId, categoryId, familyId],
   );
 
+  // Nombre d'articles distincts dans le stock affiche (les lignes "full"
+  // repetent un meme article par lot / depot / emplacement).
+  const articleCount = new Set((rows.data ?? []).map((r) => r.articleId)).size;
+
   const columns: Column<StockRow>[] = [
     { key: 'articleCode', header: 'Code' },
     { key: 'designation', header: 'Désignation' },
@@ -126,6 +130,19 @@ export function StockPage() {
       </Card>
 
       <Card>
+        {rows.data ? (
+          <div className="stock-summary">
+            <span className="stock-summary-value">{articleCount}</span>
+            <span className="stock-summary-label">
+              {articleCount > 1 ? 'articles en stock' : 'article en stock'}
+            </span>
+            {group === 'full' ? (
+              <span className="stock-summary-detail">
+                {rows.data.length} ligne{rows.data.length > 1 ? 's' : ''} détaillée{rows.data.length > 1 ? 's' : ''}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
         {rows.error ? <ErrorMessage message={rows.error} /> : null}
         {rows.loading && !rows.data ? (
           <Spinner />

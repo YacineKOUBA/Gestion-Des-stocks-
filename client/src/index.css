@@ -1929,3 +1929,38 @@ input[type='radio'] {
   font-size: 12.5px;
   white-space: nowrap;
 }
+
+/* ===== Etat de stock : compteur d'articles ===== */
+
+.stock-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.stock-summary-value {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
+.stock-summary-label {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.stock-summary-detail {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .stock-summary-detail {
+    margin-left: 0;
+    width: 100%;
+  }
+}
