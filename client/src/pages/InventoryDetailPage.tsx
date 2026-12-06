@@ -20,6 +20,7 @@ export function InventoryDetailPage() {
   const [validating, setValidating] = useState<InventoryLine | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [lineSearch, setLineSearch] = useState('');
 
   async function handlePopulate() {
     if (!detail.data?.depotId) {
@@ -109,6 +110,15 @@ export function InventoryDetailPage() {
   if (detail.error) return <ErrorMessage message={detail.error} />;
   if (!detail.data) return null;
 
+  const search = lineSearch.trim().toLowerCase();
+  const filteredLines = search
+    ? detail.data.lines.filter(
+        (l) =>
+          (l.article?.designation ?? '').toLowerCase().includes(search) ||
+          (l.lot?.lotNumber ?? '').toLowerCase().includes(search),
+      )
+    : detail.data.lines;
+
   return (
     <>
       <PageHeader
@@ -165,7 +175,26 @@ export function InventoryDetailPage() {
       </Card>
 
       <Card title={`Lignes (${detail.data.lines.length})`}>
-        <DataTable columns={columns} rows={detail.data.lines} rowKey={(l) => l.id} empty="Aucune ligne." />
+        {detail.data.lines.length > 0 ? (
+          <div className="inventory-line-search">
+            <input
+              type="search"
+              value={lineSearch}
+              onChange={(event) => setLineSearch(event.target.value)}
+              placeholder="Rechercher par désignation ou n° de lot…"
+              aria-label="Rechercher une ligne par désignation d'article ou numéro de lot"
+            />
+            <span className="muted">
+              {filteredLines.length} / {detail.data.lines.length} ligne(s)
+            </span>
+          </div>
+        ) : null}
+        <DataTable
+          columns={columns}
+          rows={filteredLines}
+          rowKey={(l) => l.id}
+          empty={search ? 'Aucune ligne ne correspond à la recherche.' : 'Aucune ligne.'}
+        />
       </Card>
 
       {countTarget ? (

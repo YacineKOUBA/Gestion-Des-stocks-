@@ -1911,3 +1911,21 @@ input[type='radio'] {
     pointer-events: none;
   }
 }
+
+/* ===== Recherche dans les lignes d'inventaire ===== */
+
+.inventory-line-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.inventory-line-search input[type='search'] {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.inventory-line-search .muted {
+  font-size: 12.5px;
+  white-space: nowrap;
+}
