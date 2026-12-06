@@ -28,6 +28,17 @@ export async function openInventory(
   return inv;
 }
 
+export async function renameInventory(id: bigint, title: string | undefined, userId: number) {
+  const inv = await prisma.inventory.findUnique({ where: { id } });
+  if (!inv) throw notFound('Inventaire introuvable');
+  const updated = await prisma.inventory.update({
+    where: { id },
+    data: { title: title?.trim() ? title.trim() : null },
+  });
+  await audit(userId, 'MODIFICATION', 'inventory', String(id), { title: updated.title });
+  return updated;
+}
+
 /** Peuple la campagne avec les lignes theoriques d'un depot (stock actuel par article/lot). */
 export async function getInventory(id: bigint) {
   const inv = await prisma.inventory.findUnique({

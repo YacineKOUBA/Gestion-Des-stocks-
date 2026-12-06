@@ -2,7 +2,12 @@ import { Router } from 'express';
 import { prisma } from '../prisma';
 import * as inventoryService from '../services/inventoryService';
 import { parse, toBigInt } from '../utils/parse';
-import { inventoryOpenSchema, inventoryCountSchema, inventoryValidateSchema } from '../validators';
+import {
+  inventoryOpenSchema,
+  inventoryRenameSchema,
+  inventoryCountSchema,
+  inventoryValidateSchema,
+} from '../validators';
 import { requirePermission } from '../middlewares/permissions';
 
 const router = Router();
@@ -27,6 +32,12 @@ router.get('/:id', requirePermission('inventory:read'), async (req, res) => {
 router.post('/', requirePermission('inventory:write'), async (req, res) => {
   const data = parse(inventoryOpenSchema, req.body);
   res.status(201).json(await inventoryService.openInventory(data.title ?? undefined, data.depotId, req.user!.id));
+});
+
+router.put('/:id', requirePermission('inventory:write'), async (req, res) => {
+  const id = toBigInt(req.params.id);
+  const data = parse(inventoryRenameSchema, req.body);
+  res.json(await inventoryService.renameInventory(id, data.title ?? undefined, req.user!.id));
 });
 
 router.post('/:id/populate', requirePermission('inventory:write'), async (req, res) => {

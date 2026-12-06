@@ -19,6 +19,7 @@ export function InventoryDetailPage() {
   const [countTarget, setCountTarget] = useState<InventoryLine | null>(null);
   const [validating, setValidating] = useState<InventoryLine | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [renaming, setRenaming] = useState(false);
 
   async function handlePopulate() {
     if (!detail.data?.depotId) {
@@ -118,6 +119,11 @@ export function InventoryDetailPage() {
             <Link to="/inventaires" className="btn">
               Retour
             </Link>
+            {can('inventory:write') ? (
+              <button type="button" className="btn" onClick={() => setRenaming(true)}>
+                Renommer
+              </button>
+            ) : null}
             {can('inventory:write') && isOpen ? (
               <button type="button" className="btn" onClick={handlePopulate}>
                 Générer les lignes
@@ -185,7 +191,68 @@ export function InventoryDetailPage() {
           }}
         />
       ) : null}
+
+      {renaming ? (
+        <RenameModal
+          inventoryId={id}
+          title={detail.data.title}
+          onClose={() => setRenaming(false)}
+          onSaved={() => {
+            setRenaming(false);
+            detail.reload();
+          }}
+        />
+      ) : null}
     </>
+  );
+}
+
+function RenameModal({
+  inventoryId,
+  title,
+  onClose,
+  onSaved,
+}: {
+  inventoryId: string;
+  title: string | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [value, setValue] = useState(title ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    setSubmitting(true);
+    setError(null);
+    try {
+      await inventoriesApi.rename(inventoryId, value.trim() || null);
+      onSaved();
+    } catch (err) {
+      setError(errorMessage(err, 'Renommage impossible'));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Modal title="Renommer l'inventaire" onClose={onClose}>
+      <form onSubmit={handleSubmit} className="form-grid">
+        <ErrorMessage message={error} />
+        <Field label="Nom de l'inventaire" hint="Laissez vide pour retirer le nom.">
+          <input value={value} onChange={(e) => setValue(e.target.value)} maxLength={150} autoFocus />
+        </Field>
+        <div className="form-actions">
+          <button type="button" className="btn" onClick={onClose}>
+            Annuler
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={submitting}>
+            {submitting ? 'Enregistrement…' : 'Enregistrer'}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 

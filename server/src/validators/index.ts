@@ -80,6 +80,10 @@ export const inventoryOpenSchema = z.object({
   depotId: z.number().int().positive(),
 });
 
+export const inventoryRenameSchema = z.object({
+  title: z.string().max(150).nullish(),
+});
+
 export const inventoryCountSchema = z.object({
   qtyCounted: z.number().nonnegative(),
 });
