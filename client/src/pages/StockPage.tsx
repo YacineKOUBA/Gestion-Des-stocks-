@@ -51,7 +51,15 @@ export function StockPage() {
   const articleCount = new Set((rows.data ?? []).map((r) => r.articleId)).size;
 
   async function handleExport() {
-    const data = rows.data ?? [];
+    // L'export détaille toujours par lot / dépôt / emplacement, même si l'écran
+    // est en regroupement « Par article ». Même endpoint et mêmes filtres.
+    const data = await stockApi.rows({
+      group: 'full',
+      search: search || undefined,
+      depotId: depotId ? Number(depotId) : undefined,
+      categoryId: categoryId ? Number(categoryId) : undefined,
+      familyId: familyId ? Number(familyId) : undefined,
+    });
     if (data.length === 0) return;
 
     const pad2 = (n: number) => String(n).padStart(2, '0');
