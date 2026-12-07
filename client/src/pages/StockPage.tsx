@@ -6,7 +6,6 @@ import { DataTable, type Column } from '../components/DataTable';
 import { Qty } from '../components/Qty';
 import type { StockRow } from '../types';
 import { formatDate, formatPercent } from '../utils/format';
-import { csvNumber, downloadCsv } from '../utils/csv';
 
 export function StockPage() {
   const [search, setSearch] = useState('');
@@ -51,20 +50,15 @@ export function StockPage() {
   // repetent un meme article par lot / depot / emplacement).
   const articleCount = new Set((rows.data ?? []).map((r) => r.articleId)).size;
 
-  function handleExport() {
+  async function handleExport() {
     const data = rows.data ?? [];
     if (data.length === 0) return;
 
     const pad2 = (n: number) => String(n).padStart(2, '0');
-    const csvDate = (value: string | null | undefined) => {
-      if (!value) return '';
+    const toDate = (value: string | null | undefined) => {
+      if (!value) return null;
       const d = new Date(value);
-      if (Number.isNaN(d.getTime())) return '';
-      return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
-    };
-    const safeText = (value: string | null | undefined) => {
-      const text = value ?? '';
-      return /^[=+\-@]/.test(text) ? `'${text}` : text;
+      return Number.isNaN(d.getTime()) ? null : d;
     };
     const time = (value: string | null | undefined) => {
       if (!value) return Number.POSITIVE_INFINITY;
@@ -106,30 +100,98 @@ export function StockPage() {
         time(a.expiryDate) - time(b.expiryDate),
     );
 
-    const output: string[][] = [
-      ['ÉTAT DE STOCK — GDTrading'],
-      [`Date d'export : ${stamp}`],
-      [`Filtres : ${filters}`],
-      [`Lignes exportées : ${data.length}`],
-      [],
-      [
-        'Code',
-        'Désignation',
-        'Catégorie',
-        'Famille',
-        'Dépôt',
-        'Emplacement',
-        'Lot',
-        'Péremption',
-        'Unité',
-        'Quantité',
-        'Réservé',
-        '% réservé',
-        'Stock libre',
-        'Statut',
-      ],
-    ];
+    const unitTotals = new Map<string, { quantity: number; reserved: number; free: number }>();
+    for (const row of data) {
+      const unit = row.unit ?? '';
+      const totals = unitTotals.get(unit) ?? { quantity: 0, reserved: 0, free: 0 };
+      totals.quantity += row.quantity;
+      totals.reserved += row.reservedQuantity;
+      totals.free += row.freeQuantity;
+      unitTotals.set(unit, totals);
+    }
 
+    const exceljs = await import('exceljs');
+    const ExcelJS = ('Workbook' in exceljs
+      ? exceljs
+      : (exceljs as unknown as { default: typeof exceljs }).default) as typeof import('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('État de stock');
+
+    const widths = [11, 44, 18, 18, 14, 14, 14, 13, 8, 13, 11, 10, 13, 11];
+    widths.forEach((width, index) => {
+      sheet.getColumn(index + 1).width = width;
+    });
+
+    sheet.views = [{ state: 'frozen', xSplit: 1, ySplit: 6, zoomScale: 100 }];
+    sheet.pageSetup = {
+      paperSize: 9,
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      printTitlesRow: '6:6',
+      horizontalCentered: true,
+      margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
+    };
+
+    const black = 'FF000000';
+    const red = 'FFC8102E';
+    const lightRed = 'FFFDE8E8';
+    const gray = 'FFD9D9D9';
+    const thinBorder = { style: 'thin' as const, color: { argb: gray } };
+    const borderTop = { style: 'medium' as const, color: { argb: black } };
+    const thinBorders = { top: thinBorder, left: thinBorder, bottom: thinBorder, right: thinBorder };
+    const blackFill = { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: black } };
+    const redFill = { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: red } };
+    const lightRedFill = { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: lightRed } };
+
+    sheet.mergeCells('A1:N1');
+    const title = sheet.getCell('A1');
+    title.value = 'ÉTAT DE STOCK — GDTrading';
+    title.font = { bold: true, size: 16, color: { argb: 'FFFFFFFF' } };
+    title.fill = blackFill;
+    title.alignment = { horizontal: 'center', vertical: 'middle' };
+    sheet.getRow(1).height = 28;
+
+    const meta = (row: number, label: string, value: string | number) => {
+      sheet.getCell(row, 1).value = label;
+      sheet.getCell(row, 1).font = { bold: true };
+      sheet.mergeCells(row, 2, row, 14);
+      sheet.getCell(row, 2).value = value;
+      sheet.getCell(row, 2).alignment = { horizontal: 'left', vertical: 'middle' };
+    };
+    meta(2, "Date d'export", stamp);
+    meta(3, 'Filtres', filters);
+    meta(4, 'Lignes exportées', data.length);
+
+    const headers = [
+      'Code',
+      'Désignation',
+      'Catégorie',
+      'Famille',
+      'Dépôt',
+      'Emplacement',
+      'Lot',
+      'Péremption',
+      'Unité',
+      'Quantité',
+      'Réservé',
+      '% réservé',
+      'Stock libre',
+      'Statut',
+    ];
+    const headerRow = sheet.getRow(6);
+    headerRow.values = headers;
+    headerRow.height = 24;
+    for (let c = 1; c <= headers.length; c += 1) {
+      const cell = headerRow.getCell(c);
+      cell.fill = blackFill;
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: false };
+      cell.border = thinBorders;
+    }
+
+    let rowIndex = 7;
     let index = 0;
     while (index < sorted.length) {
       const key = `${sorted[index].articleCode}|${sorted[index].unit ?? ''}`;
@@ -140,22 +202,43 @@ export function StockPage() {
       }
 
       for (const row of group) {
-        output.push([
-          safeText(row.articleCode),
-          safeText(row.designation),
-          safeText(row.category),
-          safeText(row.family),
-          safeText(row.depot),
-          safeText(row.location),
-          safeText(row.lot),
-          csvDate(row.expiryDate),
-          safeText(row.unit),
-          csvNumber(row.quantity),
-          csvNumber(row.reservedQuantity),
-          csvNumber(row.reservedPercent),
-          csvNumber(row.freeQuantity),
-          isExpired(row.expiryDate) ? 'Périmé' : '',
-        ]);
+        const excelRow = sheet.getRow(rowIndex);
+        excelRow.values = [
+          row.articleCode,
+          row.designation,
+          row.category ?? null,
+          row.family ?? null,
+          row.depot ?? null,
+          row.location ?? null,
+          row.lot ?? null,
+          toDate(row.expiryDate),
+          row.unit ?? null,
+          row.quantity,
+          row.reservedQuantity,
+          row.reservedPercent,
+          row.freeQuantity,
+          isExpired(row.expiryDate) ? 'Périmé' : null,
+        ];
+        for (let c = 1; c <= 14; c += 1) {
+          const cell = excelRow.getCell(c);
+          cell.border = thinBorders;
+          cell.alignment = {
+            horizontal: c === 9 ? 'center' : c >= 10 && c <= 13 ? 'right' : 'left',
+            vertical: 'middle',
+            wrapText: false,
+          };
+        }
+        excelRow.getCell(8).numFmt = 'dd/mm/yyyy';
+        for (const c of [10, 11, 13]) {
+          excelRow.getCell(c).numFmt = '#,##0.###';
+        }
+        excelRow.getCell(12).numFmt = '0.0"%"';
+        if (isExpired(row.expiryDate)) {
+          const status = excelRow.getCell(14);
+          status.fill = redFill;
+          status.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        }
+        rowIndex += 1;
       }
 
       const totals = group.reduce(
@@ -167,47 +250,92 @@ export function StockPage() {
         { quantity: 0, reserved: 0, free: 0 },
       );
       const first = group[0];
-      output.push([
-        '',
-        safeText(`TOTAL ${first.articleCode} — ${first.designation}`),
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        csvNumber(totals.quantity),
-        csvNumber(totals.reserved),
-        '',
-        csvNumber(totals.free),
-        '',
-      ]);
-      output.push([]);
+      const totalRow = sheet.getRow(rowIndex);
+      totalRow.getCell(10).value = totals.quantity;
+      totalRow.getCell(11).value = totals.reserved;
+      totalRow.getCell(13).value = totals.free;
+      sheet.mergeCells(rowIndex, 1, rowIndex, 9);
+      const totalLabel = sheet.getCell(rowIndex, 1);
+      totalLabel.value = `TOTAL ${first.articleCode} — ${first.designation}`;
+      totalLabel.font = { bold: true };
+      totalLabel.fill = lightRedFill;
+      totalLabel.border = { top: borderTop, left: thinBorder, bottom: thinBorder, right: thinBorder };
+      totalLabel.alignment = { horizontal: 'right', vertical: 'middle', wrapText: false };
+      for (let c = 10; c <= 14; c += 1) {
+        const cell = totalRow.getCell(c);
+        cell.fill = lightRedFill;
+        cell.font = { bold: true };
+        cell.border = { top: borderTop, left: thinBorder, bottom: thinBorder, right: thinBorder };
+        cell.alignment = {
+          horizontal: c <= 13 ? 'right' : 'left',
+          vertical: 'middle',
+          wrapText: false,
+        };
+      }
+      totalRow.getCell(10).numFmt = '#,##0.###';
+      totalRow.getCell(11).numFmt = '#,##0.###';
+      totalRow.getCell(13).numFmt = '#,##0.###';
+      totalRow.height = 20;
+      rowIndex += 1;
     }
 
-    const unitTotals = new Map<string, { quantity: number; reserved: number; free: number }>();
-    for (const row of data) {
-      const unit = row.unit ?? '';
-      const totals = unitTotals.get(unit) ?? { quantity: 0, reserved: 0, free: 0 };
-      totals.quantity += row.quantity;
-      totals.reserved += row.reservedQuantity;
-      totals.free += row.freeQuantity;
-      unitTotals.set(unit, totals);
-    }
+    rowIndex += 1;
 
-    output.push(['TOTAUX PAR UNITÉ']);
-    output.push(['Unité', 'Quantité', 'Réservé', 'Stock libre']);
+    sheet.mergeCells(rowIndex, 10, rowIndex, 13);
+    const totalsTitle = sheet.getCell(rowIndex, 10);
+    totalsTitle.value = 'TOTAUX PAR UNITÉ';
+    totalsTitle.font = { bold: true, size: 12 };
+    totalsTitle.alignment = { horizontal: 'left', vertical: 'middle' };
+    rowIndex += 1;
+
+    const unitHeader = sheet.getRow(rowIndex);
+    unitHeader.getCell(10).value = 'Unité';
+    unitHeader.getCell(11).value = 'Quantité';
+    unitHeader.getCell(12).value = 'Réservé';
+    unitHeader.getCell(13).value = 'Stock libre';
+    for (let c = 10; c <= 13; c += 1) {
+      const cell = unitHeader.getCell(c);
+      cell.fill = blackFill;
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: false };
+      cell.border = thinBorders;
+    }
+    unitHeader.height = 22;
+    rowIndex += 1;
+
     for (const [unit, totals] of [...unitTotals.entries()].sort((a, b) => cmp(a[0], b[0]))) {
-      output.push([
-        safeText(unit),
-        csvNumber(totals.quantity),
-        csvNumber(totals.reserved),
-        csvNumber(totals.free),
-      ]);
+      const unitRow = sheet.getRow(rowIndex);
+      unitRow.getCell(10).value = unit;
+      unitRow.getCell(11).value = totals.quantity;
+      unitRow.getCell(12).value = totals.reserved;
+      unitRow.getCell(13).value = totals.free;
+      for (let c = 10; c <= 13; c += 1) {
+        const cell = unitRow.getCell(c);
+        cell.border = thinBorders;
+        cell.alignment = {
+          horizontal: c === 10 ? 'center' : 'right',
+          vertical: 'middle',
+          wrapText: false,
+        };
+      }
+      unitRow.getCell(11).numFmt = '#,##0.###';
+      unitRow.getCell(12).numFmt = '#,##0.###';
+      unitRow.getCell(13).numFmt = '#,##0.###';
+      rowIndex += 1;
     }
 
-    downloadCsv(`etat-stock-${new Date().toISOString().slice(0, 10)}.csv`, output);
+    const buffer = await workbook.xlsx.writeBuffer();
+    const blob = new Blob([buffer as BlobPart], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `etat-stock-${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   }
 
   const columns: Column<StockRow>[] = [
@@ -258,9 +386,9 @@ export function StockPage() {
             className="btn"
             onClick={handleExport}
             disabled={!rows.data || rows.data.length === 0}
-            title="Exporter les lignes affichées au format CSV"
+            title="Exporter les lignes affichées au format Excel"
           >
-            Exporter CSV
+            Exporter Excel
           </button>
         }
       />
