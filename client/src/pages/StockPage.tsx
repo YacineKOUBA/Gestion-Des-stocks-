@@ -6,6 +6,7 @@ import { DataTable, type Column } from '../components/DataTable';
 import { Qty } from '../components/Qty';
 import type { StockRow } from '../types';
 import { formatDate, formatPercent } from '../utils/format';
+import { csvNumber, downloadCsv } from '../utils/csv';
 
 export function StockPage() {
   const [search, setSearch] = useState('');
@@ -50,6 +51,39 @@ export function StockPage() {
   // repetent un meme article par lot / depot / emplacement).
   const articleCount = new Set((rows.data ?? []).map((r) => r.articleId)).size;
 
+  function handleExport() {
+    const data = rows.data ?? [];
+    if (data.length === 0) return;
+
+    const headers = [
+      'Code',
+      'Désignation',
+      'Catégorie',
+      'Famille',
+      ...(group === 'full' ? ['Dépôt', 'Emplacement', 'Lot', 'Péremption'] : []),
+      'Unité de mesure',
+      'Quantité',
+      'Déjà réservé',
+      '% réservé',
+      'Stock libre',
+    ];
+
+    const lines = data.map((r) => [
+      r.articleCode,
+      r.designation,
+      r.category,
+      r.family,
+      ...(group === 'full' ? [r.depot, r.location, r.lot, formatDate(r.expiryDate)] : []),
+      r.unit,
+      csvNumber(r.quantity),
+      csvNumber(r.reservedQuantity),
+      csvNumber(r.reservedPercent),
+      csvNumber(r.freeQuantity),
+    ]);
+
+    downloadCsv(`etat-stock-${new Date().toISOString().slice(0, 10)}.csv`, headers, lines);
+  }
+
   const columns: Column<StockRow>[] = [
     { key: 'articleCode', header: 'Code' },
     { key: 'designation', header: 'Désignation' },
@@ -89,7 +123,21 @@ export function StockPage() {
 
   return (
     <>
-      <PageHeader title="État de stock" subtitle="Stock disponible calculé depuis les mouvements actifs" />
+      <PageHeader
+        title="État de stock"
+        subtitle="Stock disponible calculé depuis les mouvements actifs"
+        actions={
+          <button
+            type="button"
+            className="btn"
+            onClick={handleExport}
+            disabled={!rows.data || rows.data.length === 0}
+            title="Exporter les lignes affichées au format CSV"
+          >
+            Exporter CSV
+          </button>
+        }
+      />
 
       <Card>
         <div className="filters">
