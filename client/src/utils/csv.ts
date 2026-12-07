@@ -23,14 +23,11 @@ export function csvNumber(value: number | null | undefined, digits = 3): string 
 /**
  * Telecharge un CSV en UTF-8 avec BOM (accents corrects dans Excel).
  * Le fichier est separe par des points-virgules et se nomme `filename`.
- *
- * La premiere ligne `sep=;` est une directive lue par Excel : elle force le
- * decoupage en colonnes quel que soit le separateur de liste configure dans
- * Windows, au lieu de tout afficher dans une seule colonne.
+ * Les lignes vides passees dans `rows` servent de separateurs de blocs.
  */
-export function downloadCsv(filename: string, headers: string[], rows: CsvValue[][]): void {
-  const lines = [headers, ...rows].map((line) => line.map(escapeCell).join(';'));
-  const content = `\uFEFFsep=;\r\n${lines.join('\r\n')}\r\n`;
+export function downloadCsv(filename: string, rows: CsvValue[][]): void {
+  const lines = rows.map((line) => line.map(escapeCell).join(';'));
+  const content = `\uFEFF${lines.join('\r\n')}\r\n`;
   const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

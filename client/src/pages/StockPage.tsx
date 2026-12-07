@@ -55,33 +55,159 @@ export function StockPage() {
     const data = rows.data ?? [];
     if (data.length === 0) return;
 
-    const headers = [
-      'Code',
-      'Désignation',
-      'Catégorie',
-      'Famille',
-      ...(group === 'full' ? ['Dépôt', 'Emplacement', 'Lot', 'Péremption'] : []),
-      'Unité de mesure',
-      'Quantité',
-      'Déjà réservé',
-      '% réservé',
-      'Stock libre',
+    const pad2 = (n: number) => String(n).padStart(2, '0');
+    const csvDate = (value: string | null | undefined) => {
+      if (!value) return '';
+      const d = new Date(value);
+      if (Number.isNaN(d.getTime())) return '';
+      return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
+    };
+    const safeText = (value: string | null | undefined) => {
+      const text = value ?? '';
+      return /^[=+\-@]/.test(text) ? `'${text}` : text;
+    };
+    const time = (value: string | null | undefined) => {
+      if (!value) return Number.POSITIVE_INFINITY;
+      const t = new Date(value).getTime();
+      return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
+    };
+    const cmp = (a: string | null | undefined, b: string | null | undefined) =>
+      (a ?? '').localeCompare(b ?? '', 'fr', { sensitivity: 'base' });
+
+    const now = new Date();
+    const stamp = `${pad2(now.getDate())}/${pad2(now.getMonth() + 1)}/${now.getFullYear()} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const isExpired = (value: string | null | undefined) => {
+      if (!value) return false;
+      const d = new Date(value);
+      if (Number.isNaN(d.getTime())) return false;
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() < today;
+    };
+
+    const filterParts: string[] = [];
+    const depotLabel = depots.data?.find((d) => String(d.id) === depotId)?.label;
+    const categoryLabel = categories.data?.find((c) => String(c.id) === categoryId)?.label;
+    const familyLabel = families.data?.find((f) => String(f.id) === familyId)?.label;
+    if (depotLabel) filterParts.push(`Dépôt : ${depotLabel}`);
+    if (categoryLabel) filterParts.push(`Catégorie : ${categoryLabel}`);
+    if (familyLabel) filterParts.push(`Famille : ${familyLabel}`);
+    if (search.trim()) filterParts.push(`Recherche : ${search.trim()}`);
+    const filters = filterParts.length > 0 ? filterParts.join(' · ') : 'Aucun filtre';
+
+    const sorted = [...data].sort(
+      (a, b) =>
+        cmp(a.category, b.category) ||
+        cmp(a.family, b.family) ||
+        cmp(a.articleCode, b.articleCode) ||
+        cmp(a.unit, b.unit) ||
+        cmp(a.depot, b.depot) ||
+        cmp(a.location, b.location) ||
+        cmp(a.lot, b.lot) ||
+        time(a.expiryDate) - time(b.expiryDate),
+    );
+
+    const output: string[][] = [
+      ['ÉTAT DE STOCK — GDTrading'],
+      [`Date d'export : ${stamp}`],
+      [`Filtres : ${filters}`],
+      [`Lignes exportées : ${data.length}`],
+      [],
+      [
+        'Code',
+        'Désignation',
+        'Catégorie',
+        'Famille',
+        'Dépôt',
+        'Emplacement',
+        'Lot',
+        'Péremption',
+        'Unité',
+        'Quantité',
+        'Réservé',
+        '% réservé',
+        'Stock libre',
+        'Statut',
+      ],
     ];
 
-    const lines = data.map((r) => [
-      r.articleCode,
-      r.designation,
-      r.category,
-      r.family,
-      ...(group === 'full' ? [r.depot, r.location, r.lot, formatDate(r.expiryDate)] : []),
-      r.unit,
-      csvNumber(r.quantity),
-      csvNumber(r.reservedQuantity),
-      csvNumber(r.reservedPercent),
-      csvNumber(r.freeQuantity),
-    ]);
+    let index = 0;
+    while (index < sorted.length) {
+      const key = `${sorted[index].articleCode}|${sorted[index].unit ?? ''}`;
+      const group: StockRow[] = [];
+      while (index < sorted.length && `${sorted[index].articleCode}|${sorted[index].unit ?? ''}` === key) {
+        group.push(sorted[index]);
+        index += 1;
+      }
 
-    downloadCsv(`etat-stock-${new Date().toISOString().slice(0, 10)}.csv`, headers, lines);
+      for (const row of group) {
+        output.push([
+          safeText(row.articleCode),
+          safeText(row.designation),
+          safeText(row.category),
+          safeText(row.family),
+          safeText(row.depot),
+          safeText(row.location),
+          safeText(row.lot),
+          csvDate(row.expiryDate),
+          safeText(row.unit),
+          csvNumber(row.quantity),
+          csvNumber(row.reservedQuantity),
+          csvNumber(row.reservedPercent),
+          csvNumber(row.freeQuantity),
+          isExpired(row.expiryDate) ? 'Périmé' : '',
+        ]);
+      }
+
+      const totals = group.reduce(
+        (acc, row) => ({
+          quantity: acc.quantity + row.quantity,
+          reserved: acc.reserved + row.reservedQuantity,
+          free: acc.free + row.freeQuantity,
+        }),
+        { quantity: 0, reserved: 0, free: 0 },
+      );
+      const first = group[0];
+      output.push([
+        '',
+        safeText(`TOTAL ${first.articleCode} — ${first.designation}`),
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        csvNumber(totals.quantity),
+        csvNumber(totals.reserved),
+        '',
+        csvNumber(totals.free),
+        '',
+      ]);
+      output.push([]);
+    }
+
+    const unitTotals = new Map<string, { quantity: number; reserved: number; free: number }>();
+    for (const row of data) {
+      const unit = row.unit ?? '';
+      const totals = unitTotals.get(unit) ?? { quantity: 0, reserved: 0, free: 0 };
+      totals.quantity += row.quantity;
+      totals.reserved += row.reservedQuantity;
+      totals.free += row.freeQuantity;
+      unitTotals.set(unit, totals);
+    }
+
+    output.push(['TOTAUX PAR UNITÉ']);
+    output.push(['Unité', 'Quantité', 'Réservé', 'Stock libre']);
+    for (const [unit, totals] of [...unitTotals.entries()].sort((a, b) => cmp(a[0], b[0]))) {
+      output.push([
+        safeText(unit),
+        csvNumber(totals.quantity),
+        csvNumber(totals.reserved),
+        csvNumber(totals.free),
+      ]);
+    }
+
+    downloadCsv(`etat-stock-${new Date().toISOString().slice(0, 10)}.csv`, output);
   }
 
   const columns: Column<StockRow>[] = [
