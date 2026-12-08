@@ -74,10 +74,16 @@ router.post('/:id/lines/:lineId/count', (0, permissions_1.requirePermission)('in
 router.post('/:id/lines/:lineId/validate', (0, permissions_1.requirePermission)('inventory:decide'), async (req, res) => {
     const lineId = (0, parse_1.toBigInt)(req.params.lineId);
     const data = (0, parse_1.parse)(validators_1.inventoryValidateSchema, req.body);
-    res.json(await inventoryService.validateLine(lineId, data.decision, data.lossReason ?? undefined, req.user.id, data.confirmToken ?? null));
+    res.json(await inventoryService.validateLine(lineId, data.decision, data.lossReason ?? undefined, data.lotId ?? null, req.user.id, data.confirmToken ?? null));
 });
 router.post('/:id/close', (0, permissions_1.requirePermission)('inventory:decide'), async (req, res) => {
     res.json(await inventoryService.closeInventory((0, parse_1.toBigInt)(req.params.id), req.user.id));
+});
+router.delete('/:id', (0, permissions_1.requirePermission)('inventory:write'), async (req, res) => {
+    res.json(await inventoryService.deleteInventory((0, parse_1.toBigInt)(req.params.id), req.user.id));
+});
+router.post('/:id/delete', (0, permissions_1.requirePermission)('inventory:write'), async (req, res) => {
+    res.json(await inventoryService.deleteInventory((0, parse_1.toBigInt)(req.params.id), req.user.id));
 });
 exports.default = router;
 //# sourceMappingURL=inventories.js.map

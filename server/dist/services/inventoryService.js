@@ -6,6 +6,7 @@ exports.populateLines = populateLines;
 exports.setCount = setCount;
 exports.validateLine = validateLine;
 exports.closeInventory = closeInventory;
+exports.deleteInventory = deleteInventory;
 const prisma_1 = require("../prisma");
 const client_1 = require("@prisma/client");
 const apiError_1 = require("../utils/apiError");
@@ -140,10 +141,10 @@ async function setCount(inventoryId, lineId, qtyCounted, countedBy) {
     });
     return updated;
 }
-async function validateLine(lineId, decision, lossReason, userId, confirmToken) {
+async function validateLine(lineId, decision, lossReason, lotIdFourni, userId, confirmToken) {
     const line = await prisma_1.prisma.inventoryLine.findUnique({
         where: { id: lineId },
-        include: { inventory: true },
+        include: { inventory: true, article: { select: { isLotTracked: true } } },
     });
     if (!line)
         throw (0, apiError_1.notFound)('Ligne d’inventaire introuvable');
@@ -151,11 +152,26 @@ async function validateLine(lineId, decision, lossReason, userId, confirmToken) 
         throw (0, apiError_1.badRequest)('Campagne déjà clôturée');
     if (line.variance === null)
         throw (0, apiError_1.badRequest)('Quantité comptée manquante');
+    // Le lot saisi a l'etape de validation fait foi : il corrige une ligne qui n'en
+    // avait pas (article devenu suivi par lot) ou confirme celui de la ligne. Pour un
+    // article non lot-trace, le champ reste facultatif et on garde celui de la ligne.
+    const lotId = lotIdFourni ?? line.lotId ?? null;
+    if (line.article.isLotTracked && !lotId) {
+        throw (0, apiError_1.badRequest)('Le lot est obligatoire pour valider un article suivi par lot.');
+    }
+    if (lotId != null) {
+        const lot = await prisma_1.prisma.lot.findFirst({
+            where: { id: lotId, articleId: line.articleId },
+            select: { id: true },
+        });
+        if (!lot)
+            throw (0, apiError_1.badRequest)('Le lot sélectionné n’appartient pas à cet article.');
+    }
     const variance = (0, decimal_1.toNumber)(line.variance);
     if (variance === 0) {
         await prisma_1.prisma.inventoryLine.update({
             where: { id: lineId },
-            data: { status: 'VALIDE', validatedBy: userId, validatedAt: new Date() },
+            data: { status: 'VALIDE', lotId, validatedBy: userId, validatedAt: new Date() },
         });
         await (0, audit_1.audit)(userId, 'VALIDATION', 'inventory_line', String(lineId), { ecart: 0 });
         return { variance: 0 };
@@ -168,7 +184,7 @@ async function validateLine(lineId, decision, lossReason, userId, confirmToken) 
         const move = await (0, movementService_1.createMovement)({
             type,
             articleId: line.articleId,
-            lotId: line.lotId,
+            lotId,
             locationId: line.locationId,
             depotId: line.inventory.depotId,
             movementDate: new Date(),
@@ -185,6 +201,7 @@ async function validateLine(lineId, decision, lossReason, userId, confirmToken) 
             data: {
                 status: 'VALIDE',
                 decision,
+                lotId,
                 lossReason: decision === client_1.InventoryDecision.PERTE ? lossReason : null,
                 movementId: move.id,
                 validatedBy: userId,
@@ -209,5 +226,32 @@ async function closeInventory(inventoryId, userId) {
         action: 'CLOTURE',
     });
     return inv;
+}
+async function deleteInventory(id, userId) {
+    const inv = await prisma_1.prisma.inventory.findUnique({
+        where: { id },
+        include: { _count: { select: { lines: true } } },
+    });
+    if (!inv)
+        throw (0, apiError_1.notFound)('Campagne d’inventaire introuvable');
+    if (inv.status === 'CLOTUREE')
+        throw (0, apiError_1.badRequest)('Impossible de supprimer un inventaire clôturé');
+    // Un inventaire dont une ligne a déjà été validée a produit un mouvement
+    // d'ajustement/perte : le supprimer casserait la traçabilité du stock.
+    const mouvements = await prisma_1.prisma.move.count({
+        where: { OR: [{ inventoryId: id }, { inventoryLine: { inventoryId: id } }] },
+    });
+    if (mouvements > 0) {
+        throw (0, apiError_1.badRequest)('Impossible de supprimer cet inventaire : des lignes ont déjà été validées et ont généré des mouvements de stock.');
+    }
+    await prisma_1.prisma.$transaction(async (tx) => {
+        await tx.inventoryLine.deleteMany({ where: { inventoryId: id } });
+        await tx.inventory.delete({ where: { id } });
+    });
+    await (0, audit_1.audit)(userId, 'SUPPRESSION', 'inventory', String(id), {
+        code: inv.code,
+        lignesSupprimees: inv._count.lines,
+    });
+    return { success: true };
 }
 //# sourceMappingURL=inventoryService.js.map

@@ -22,9 +22,20 @@ const REFERENCE_MODELS = [
     'location',
     'partner',
 ];
-async function createRef(model, code, label, categoryId) {
+/** Types d'acteur acceptes. Source unique, partagee par la lecture et la creation. */
+const PARTNER_TYPES = ['FOURNISSEUR', 'CLIENT', 'ENTITE', 'AUTRE'];
+async function createRef(model, code, label, categoryId, partnerType) {
     switch (model) {
         case 'family': {
+            // D32 : detection de doublons pour assurer la coherence
+            if (code && code !== '-') {
+                const existing = await prisma_1.prisma.family.findFirst({ where: { code: { equals: code, mode: 'insensitive' } } });
+                if (existing)
+                    throw (0, apiError_1.conflict)(`Une famille avec le code « ${code} » existe déjà.`);
+            }
+            const existingByLabel = await prisma_1.prisma.family.findFirst({ where: { label: { equals: label, mode: 'insensitive' } } });
+            if (existingByLabel)
+                throw (0, apiError_1.conflict)(`Une famille avec le libellé « ${label} » existe déjà.`);
             // Les familles sont rattachees a la categorie "Matiere premiere" (decision utilisateur).
             let catId = categoryId ?? null;
             if (!catId) {
@@ -33,23 +44,76 @@ async function createRef(model, code, label, categoryId) {
             }
             return prisma_1.prisma.family.create({ data: { code, label, categoryId: catId } });
         }
-        case 'unit':
-            return prisma_1.prisma.unit.create({ data: { code, label } });
-        case 'packaging':
-            return prisma_1.prisma.packaging.create({ data: { code, label } });
-        case 'origin':
-            return prisma_1.prisma.origin.create({ data: { code, label } });
-        case 'depot':
-            return prisma_1.prisma.depot.create({ data: { code, label } });
-        case 'location':
-            return prisma_1.prisma.location.create({ data: { code, label } });
-        case 'partner': {
-            const type = req.query.type || req.body?.type;
-            let partnerType = 'ENTITE';
-            if (type && ['FOURNISSEUR', 'CLIENT', 'ENTITE', 'AUTRE'].includes(type)) {
-                partnerType = type;
+        case 'unit': {
+            if (code && code !== '-') {
+                const existing = await prisma_1.prisma.unit.findFirst({ where: { code: { equals: code, mode: 'insensitive' } } });
+                if (existing)
+                    throw (0, apiError_1.conflict)(`Une unité avec le code « ${code} » existe déjà.`);
             }
-            return prisma_1.prisma.partner.create({ data: { name: label, type: partnerType } });
+            const existingByLabel = await prisma_1.prisma.unit.findFirst({ where: { label: { equals: label, mode: 'insensitive' } } });
+            if (existingByLabel)
+                throw (0, apiError_1.conflict)(`Une unité avec le libellé « ${label} » existe déjà.`);
+            return prisma_1.prisma.unit.create({ data: { code, label } });
+        }
+        case 'packaging': {
+            if (code && code !== '-') {
+                const existing = await prisma_1.prisma.packaging.findFirst({ where: { code: { equals: code, mode: 'insensitive' } } });
+                if (existing)
+                    throw (0, apiError_1.conflict)(`Un conditionnement avec le code « ${code} » existe déjà.`);
+            }
+            const existingByLabel = await prisma_1.prisma.packaging.findFirst({ where: { label: { equals: label, mode: 'insensitive' } } });
+            if (existingByLabel)
+                throw (0, apiError_1.conflict)(`Un conditionnement avec le libellé « ${label} » existe déjà.`);
+            return prisma_1.prisma.packaging.create({ data: { code, label } });
+        }
+        case 'origin': {
+            if (code && code !== '-') {
+                const existing = await prisma_1.prisma.origin.findFirst({ where: { code: { equals: code, mode: 'insensitive' } } });
+                if (existing)
+                    throw (0, apiError_1.conflict)(`Une origine avec le code « ${code} » existe déjà.`);
+            }
+            const existingByLabel = await prisma_1.prisma.origin.findFirst({ where: { label: { equals: label, mode: 'insensitive' } } });
+            if (existingByLabel)
+                throw (0, apiError_1.conflict)(`Une origine avec le libellé « ${label} » existe déjà.`);
+            return prisma_1.prisma.origin.create({ data: { code, label } });
+        }
+        case 'depot': {
+            if (code && code !== '-') {
+                const existing = await prisma_1.prisma.depot.findFirst({ where: { code: { equals: code, mode: 'insensitive' } } });
+                if (existing)
+                    throw (0, apiError_1.conflict)(`Un dépôt avec le code « ${code} » existe déjà.`);
+            }
+            const existingByLabel = await prisma_1.prisma.depot.findFirst({ where: { label: { equals: label, mode: 'insensitive' } } });
+            if (existingByLabel)
+                throw (0, apiError_1.conflict)(`Un dépôt avec le libellé « ${label} » existe déjà.`);
+            return prisma_1.prisma.depot.create({ data: { code, label } });
+        }
+        case 'location': {
+            if (code && code !== '-') {
+                const existing = await prisma_1.prisma.location.findFirst({ where: { code: { equals: code, mode: 'insensitive' } } });
+                if (existing)
+                    throw (0, apiError_1.conflict)(`Un emplacement avec le code « ${code} » existe déjà.`);
+            }
+            const existingByLabel = await prisma_1.prisma.location.findFirst({ where: { label: { equals: label, mode: 'insensitive' } } });
+            if (existingByLabel)
+                throw (0, apiError_1.conflict)(`Un emplacement avec le libellé « ${label} » existe déjà.`);
+            return prisma_1.prisma.location.create({ data: { code, label } });
+        }
+        case 'partner': {
+            // D32 : detection de doublons pour les acteurs (par nom et type)
+            const pType = partnerType ?? 'ENTITE';
+            const existingByName = await prisma_1.prisma.partner.findFirst({
+                where: {
+                    name: { equals: label, mode: 'insensitive' },
+                    type: pType,
+                    isActive: true
+                }
+            });
+            if (existingByName)
+                throw (0, apiError_1.conflict)(`Un ${pType === 'CLIENT' ? 'client' : pType === 'FOURNISSEUR' ? 'fournisseur' : 'acteur'} avec ce nom existe déjà.`);
+            // `partnerType` vient de l'appelant (corps ou requete). Un type absent ou inconnu
+            // retombe sur ENTITE, comportement historique conserve.
+            return prisma_1.prisma.partner.create({ data: { name: label, type: partnerType ?? 'ENTITE' } });
         }
     }
 }
@@ -63,7 +127,7 @@ router.get('/locations', async (_req, res) => res.json(await prisma_1.prisma.loc
 router.get('/partners', async (req, res) => {
     const type = req.query.type;
     const where = { isActive: true };
-    if (type && ['FOURNISSEUR', 'CLIENT', 'ENTITE', 'AUTRE'].includes(type)) {
+    if (type && PARTNER_TYPES.includes(type)) {
         where.type = type;
     }
     res.json(await prisma_1.prisma.partner.findMany({ where, orderBy: { name: 'asc' } }));
@@ -76,7 +140,14 @@ router.post('/:model', (0, permissions_1.requirePermission)('referential:write')
         throw (0, apiError_1.notFound)(`Référentiel inconnu : ${req.params.model}`);
     }
     const data = (0, parse_1.parse)(article_1.referentialSchema, req.body);
-    const created = await createRef(model, data.code, data.label, data.categoryId);
+    // Le type d'acteur (CLIENT / FOURNISSEUR / ...) vient du corps, avec repli sur la
+    // requete pour rester compatible avec un appel `?type=`. Il n'est lu que pour le
+    // modele `partner` ; les autres referentiels l'ignorent.
+    const rawType = data.type ?? req.query.type;
+    const partnerType = PARTNER_TYPES.includes(rawType)
+        ? rawType
+        : undefined;
+    const created = await createRef(model, data.code, data.label, data.categoryId, partnerType);
     await (0, audit_1.audit)(req.user.id, 'CREATION', `ref_${model}`, String(created.id), data);
     res.status(201).json(created);
 });

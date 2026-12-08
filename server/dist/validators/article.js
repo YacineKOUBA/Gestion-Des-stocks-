@@ -32,5 +32,8 @@ exports.referentialSchema = zod_1.z.object({
     code: zod_1.z.string().min(1).max(20),
     label: zod_1.z.string().min(1).max(100),
     categoryId: zod_1.z.number().int().positive().nullish(),
+    // Type d'acteur, utile uniquement pour le modele `partner` (CLIENT / FOURNISSEUR / ...).
+    // Optionnel : les autres referentiels l'ignorent.
+    type: zod_1.z.enum(['FOURNISSEUR', 'CLIENT', 'ENTITE', 'AUTRE']).optional(),
 });
 //# sourceMappingURL=article.js.map

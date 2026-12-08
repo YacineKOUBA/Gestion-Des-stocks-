@@ -5,6 +5,7 @@ exports.createMovement = createMovement;
 exports.cancelMovement = cancelMovement;
 exports.reactivateMovement = reactivateMovement;
 exports.deleteMovement = deleteMovement;
+exports.updateMovement = updateMovement;
 const prisma_1 = require("../prisma");
 const client_1 = require("@prisma/client");
 const apiError_1 = require("../utils/apiError");
@@ -12,6 +13,8 @@ const audit_1 = require("../utils/audit");
 const decimal_1 = require("../utils/decimal");
 const confirmToken_1 = require("../utils/confirmToken");
 const reservationOverlap_1 = require("./reservationOverlap");
+const nonNegativeStock_1 = require("./nonNegativeStock");
+const movementLinks_1 = require("./movementLinks");
 /** Somme precise (Decimal) du stock disponible pour un article/lot/depot/emplacement. */
 async function availableStockDeci(opts, db = prisma_1.prisma) {
     const moves = await db.move.findMany({
@@ -38,7 +41,7 @@ async function assertLotRequired(input, db) {
     });
     if (!article)
         throw (0, apiError_1.notFound)('Article introuvable');
-    if (article.isLotTracked && !input.lotId) {
+    if (article.isLotTracked && !input.lotId && !input.lotFacultatif) {
         throw (0, apiError_1.badRequest)("Le lot est obligatoire pour cet article (lot-tracé)");
     }
     return article;
@@ -79,14 +82,39 @@ async function assertAvailable(input, checkDepotId, db) {
  * une reservation honoree genere un vrai SORTIE a la validation, et c'est ce
  * SORTIE-la qui compte comme depart client.
  */
-async function assertRetourCoherent(input, db) {
+/**
+ * Un RETOUR rend de la merchandise sortie chez un client : il est donc refuse sur un
+ * article qui n'a jamais eu de SORTIE, et le total rendu ne peut pas depasser le total
+ * sorti.
+ *
+ * Seuls les mouvements SORTIE comptent comme departs client. PERTE et TRANSFERT
+ * sont exclus : une perte retrouvee se regle par un AJUSTEMENT (qui reintegre
+ * le stock). Les reservations n'ont plus de type de mouvement du tout (D20) :
+ * une reservation honoree genere un vrai SORTIE a la validation, et c'est ce
+ * SORTIE-la qui compte comme depart client.
+ *
+ * `excludeId` (modification d'une ligne existante) retire la ligne en cours de
+ * correction des deux totaux : sans cela, un RETOUR corrige se compterait lui-meme
+ * dans « deja retourne » et refuserait sa propre correction.
+ */
+async function assertRetourCoherent(input, db, excludeId) {
     const mouvements = await db.move.findMany({
-        where: { articleId: input.articleId, status: 'ACTIF', type: { code: client_1.MoveTypeCode.SORTIE } },
+        where: {
+            articleId: input.articleId,
+            status: 'ACTIF',
+            type: { code: client_1.MoveTypeCode.SORTIE },
+            ...(excludeId != null ? { id: { not: excludeId } } : {}),
+        },
         select: { sens: true, quantity: true },
     });
     const sorti = mouvements.reduce((acc, m) => (m.sens < 0 ? acc.add((0, decimal_1.dec)(m.quantity)) : acc), new client_1.Prisma.Decimal(0));
     const rendus = await db.move.findMany({
-        where: { articleId: input.articleId, status: 'ACTIF', type: { code: client_1.MoveTypeCode.RETOUR } },
+        where: {
+            articleId: input.articleId,
+            status: 'ACTIF',
+            type: { code: client_1.MoveTypeCode.RETOUR },
+            ...(excludeId != null ? { id: { not: excludeId } } : {}),
+        },
         select: { sens: true, quantity: true },
     });
     const rendu = rendus.reduce((acc, m) => (m.sens > 0 ? acc.add((0, decimal_1.dec)(m.quantity)) : acc), new client_1.Prisma.Decimal(0));
@@ -185,27 +213,35 @@ async function assertNoReservedOverlap(input, sens, stockCellule, userId, db) {
     }
     return amputations;
 }
+/**
+ * Sens (signe) qu'un type de mouvement applique au stock. La creation s'en sert pour
+ * determiner l'ecriture ; la modification s'en sert uniquement pour verifier que le
+ * sens recu est toujours celui de la ligne enregistree : il ne doit jamais changer.
+ */
+function sensDuType(type, sensFourni) {
+    switch (type) {
+        case client_1.MoveTypeCode.ENTREE:
+        case client_1.MoveTypeCode.RETOUR:
+        case client_1.MoveTypeCode.INVENTAIRE:
+            return 1;
+        case client_1.MoveTypeCode.SORTIE:
+        case client_1.MoveTypeCode.PERTE:
+        case client_1.MoveTypeCode.TRANSFERT:
+            return -1;
+        case client_1.MoveTypeCode.AJUSTEMENT:
+            return sensFourni ?? 1;
+        default:
+            return 1;
+    }
+}
 async function createMovementTx(input, userId, db) {
     const article = await assertLotRequired(input, db);
     await lockArticle(db, input.articleId);
     const currency = input.currency ?? article.currency ?? 'DZD';
-    let sens = input.sens ?? 1;
-    switch (input.type) {
-        case client_1.MoveTypeCode.ENTREE:
-        case client_1.MoveTypeCode.RETOUR:
-            sens = 1;
-            break;
-        case client_1.MoveTypeCode.SORTIE:
-        case client_1.MoveTypeCode.PERTE:
-            sens = -1;
-            break;
-        case client_1.MoveTypeCode.AJUSTEMENT:
-            sens = input.sens ?? 1;
-            break;
-        case client_1.MoveTypeCode.TRANSFERT:
-            sens = -1;
-            break;
-    }
+    const sens = sensDuType(input.type, input.sens);
+    // Les qualificatifs d'ajustement n'ont de sens que sur un ajustement NEGATIF.
+    // On les neutralise partout ailleurs pour ne pas laisser de valeurs orphelines.
+    const ajustementNegatif = input.type === client_1.MoveTypeCode.AJUSTEMENT && sens < 0;
     // Controle de disponibilite pour les mouvements negatifs (0.4 : bloquer).
     // Le stock de la cellule source est conserve : c'est le Y du controle D20.
     let stockCellule = null;
@@ -227,6 +263,19 @@ async function createMovementTx(input, userId, db) {
         }
         stockCellule = await assertAvailable(input, input.depotId, db);
     }
+    // Prévention stock négatif : toute opération retirant du stock doit être confirmée
+    // explicitement si elle générerait un solde négatif.
+    if (sens < 0) {
+        await (0, nonNegativeStock_1.assertNoNegativeStock)({
+            articleId: input.articleId,
+            lotId: input.lotId,
+            depotId: input.depotId,
+            locationId: input.locationId,
+            quantity: input.quantity,
+            type: input.type,
+            confirmToken: input.confirmToken,
+        }, sens, userId, db);
+    }
     // D20, regle 3 : seul passage oblige pour toute operation qui retire du stock.
     await assertNoReservedOverlap(input, sens, stockCellule, userId, db);
     const typeId = (await db.moveType.findUniqueOrThrow({ where: { code: input.type } })).id;
@@ -246,6 +295,8 @@ async function createMovementTx(input, userId, db) {
         unitPrice: input.unitPrice,
         currency,
         observation: input.observation,
+        adjustNature: ajustementNegatif ? (input.adjustNature ?? null) : null,
+        adjustMotif: ajustementNegatif ? (input.adjustMotif ?? null) : null,
         inventoryId: input.inventoryId,
         createdBy: userId,
     };
@@ -296,6 +347,13 @@ async function createMovement(input, userId, db) {
             type: input.type,
             articleId: input.articleId,
             quantity: input.quantity,
+            sens: input.type === client_1.MoveTypeCode.AJUSTEMENT ? (input.sens ?? 1) : undefined,
+            adjustNature: input.type === client_1.MoveTypeCode.AJUSTEMENT && (input.sens ?? 1) < 0
+                ? (input.adjustNature ?? null)
+                : null,
+            adjustMotif: input.type === client_1.MoveTypeCode.AJUSTEMENT && (input.sens ?? 1) < 0
+                ? (input.adjustMotif ?? null)
+                : null,
         });
     }
     return result;
@@ -325,15 +383,78 @@ async function createMovement(input, userId, db) {
  * le message dit « annulation de l'ENTREE » plutot que « SORTIE », ce qui est plus
  * honnete pour l'utilisateur. La formule, elle, reste `X + Z - Y`.
  */
-async function cancelMovement(moveId, userId, confirmToken) {
+async function cancelMovement(moveId, userId, confirmToken, linkConfirmToken) {
     const move = await prisma_1.prisma.move.findUnique({
         where: { id: moveId },
-        include: { type: true },
+        include: {
+            type: true,
+            loan: {
+                select: {
+                    id: true,
+                    type: true,
+                    quantity: true,
+                    partner: { select: { name: true } },
+                    article: { select: { code: true, designation: true } },
+                    _count: { select: { restitutions: true } },
+                },
+            },
+            restitutions: {
+                select: {
+                    id: true,
+                    loanId: true,
+                    type: true,
+                    quantity: true,
+                    loan: {
+                        select: {
+                            id: true,
+                            type: true,
+                            quantity: true,
+                            partner: { select: { name: true } },
+                            article: { select: { code: true, designation: true } },
+                        },
+                    },
+                },
+            },
+            reservation: {
+                select: {
+                    id: true,
+                    ref: true,
+                    status: true,
+                    partner: { select: { name: true } },
+                },
+            },
+            inventoryLine: {
+                select: {
+                    id: true,
+                    inventoryId: true,
+                    inventory: { select: { id: true, code: true, status: true } },
+                },
+            },
+        },
     });
     if (!move)
         throw (0, apiError_1.notFound)('Mouvement introuvable');
     if (move.status === 'ANNULE')
         throw (0, apiError_1.badRequest)('Mouvement déjà annulé');
+    // Un mouvement peut être la trace d'un AUTRE document (prêt, emprunt,
+    // restitution, validation de réservation, clôture d'inventaire). Annuler la
+    // ligne sans corriger ce document le laisserait faux : on refuse d'abord en
+    // listant les liens et les conséquences, puis l'administrateur confirme.
+    //
+    // Un prêt/emprunt qui possède déjà des restitutions est un cas de BLOCAGE : les
+    // supprimer en cascade effacerait des retours enregistrés. L'administrateur doit
+    // d'abord annuler les restitutions, ce qui ramène le prêt à son état antérieur.
+    const blocking = (0, movementLinks_1.blockingLinkMessage)(move);
+    if (blocking)
+        throw (0, apiError_1.conflict)(blocking, { code: 'MOUVEMENT_LIE_RESTITUTIONS' });
+    const links = await (0, movementLinks_1.describeMovementLinks)(move);
+    if (links.length > 0 && !(0, movementLinks_1.verifyCancelLinkToken)(linkConfirmToken, moveId, userId)) {
+        const confirmation = (0, movementLinks_1.linkedMovementConfirmation)(moveId, userId, links);
+        throw (0, apiError_1.conflict)(confirmation.message, {
+            code: 'MOUVEMENT_LIE_A_CONFIRMATION',
+            confirmation,
+        });
+    }
     const paire = move.type.code === client_1.MoveTypeCode.TRANSFERT
         ? await prisma_1.prisma.move.findFirst({ where: { linkMoveId: moveId }, include: { type: true } })
         : null;
@@ -345,7 +466,7 @@ async function cancelMovement(moveId, userId, confirmToken) {
     // re-integrait la SORTIE.
     const retirant = [move, paire].find((m) => m != null && m.sens > 0) ?? null;
     let amputations = [];
-    const updated = await prisma_1.prisma.$transaction(async (tx) => {
+    const result = await prisma_1.prisma.$transaction(async (tx) => {
         await tx.$queryRaw `SELECT id FROM "articles" WHERE id = ${move.articleId} FOR UPDATE`;
         if (retirant) {
             // Y = stock de la cellule tel qu'il est, l'annulation n'ayant pas encore eu
@@ -356,6 +477,16 @@ async function cancelMovement(moveId, userId, confirmToken) {
                 depotId: retirant.depotId,
                 locationId: retirant.locationId,
             }, tx);
+            // Prévention stock négatif : annuler une ENTREE/TRF destination retire du stock
+            await (0, nonNegativeStock_1.assertNoNegativeStock)({
+                articleId: retirant.articleId,
+                lotId: retirant.lotId,
+                depotId: retirant.depotId,
+                locationId: retirant.locationId,
+                quantity: (0, decimal_1.toNumber)(retirant.quantity, 3),
+                type: retirant.type.code,
+                confirmToken: confirmToken ?? null,
+            }, -1, userId, tx);
             // La disponibilite d'ABORD, comme dans `createMovementTx` : une annulation ne
             // peut pas rendre une cellule negative. Ce controle ne se confond pas avec
             // l'empietement D20 — celui-la dit « tu prends sur une promesse », celui-ci dit
@@ -395,6 +526,10 @@ async function cancelMovement(moveId, userId, confirmToken) {
             // inoperant.
             -1, stockCellule, userId, tx);
         }
+        // Correction des documents liés AVANT de basculer la ligne : la transaction
+        // englobe les deux, donc un échec laisse le mouvement ACTIF et le document
+        // intact. Le stock suivra tout seul (seuls les mouvements ACTIFS comptent).
+        const linkedDocuments = links.length > 0 ? await (0, movementLinks_1.applyLinkedCancellation)(tx, move) : {};
         const updatedMove = await tx.move.update({
             where: { id: moveId },
             data: { status: 'ANNULE', canceledBy: userId, canceledAt: new Date() },
@@ -408,7 +543,7 @@ async function cancelMovement(moveId, userId, confirmToken) {
         // m3 : la reponse renvoyait l'instantane relu AVANT la mise a jour, donc
         // l'ecran reaffichait « ACTIF » juste apres avoir annule. On renvoie la ligne
         // ecrite, avec son statut et sa date d'annulation.
-        return updatedMove;
+        return { updatedMove, linkedDocuments };
     });
     await (0, audit_1.audit)(userId, 'ANNULATION', 'movement', String(moveId), {
         moveId,
@@ -416,8 +551,9 @@ async function cancelMovement(moveId, userId, confirmToken) {
         articleId: move.articleId,
         quantity: move.quantity,
         ...(amputations.length ? { amputations } : {}),
+        ...(links.length > 0 ? { linkedDocuments: result.linkedDocuments } : {}),
     });
-    return updated;
+    return result.updatedMove;
 }
 /**
  * Reactive un mouvement annule (retour au statut ACTIF).
@@ -450,6 +586,22 @@ async function reactivateMovement(moveId, userId, confirmToken) {
         throw (0, apiError_1.notFound)('Mouvement introuvable');
     if (move.status !== 'ANNULE')
         throw (0, apiError_1.badRequest)('Mouvement déjà actif');
+    // Un mouvement annulé qui portait un document lié ne peut pas être réactivé
+    // seul : la correction a supprimé le prêt/la restitution, ou rouvert la
+    // réservation/l'inventaire. Le remettre ACTIF créerait une ligne de stock sans
+    // document, ou une seconde sortie pour une réservation déjà rouverte.
+    if (move.reservationId != null) {
+        throw (0, apiError_1.conflict)('Ce mouvement est la sortie générée par la validation d’une réservation. ' +
+            'Il ne peut pas être réactivé seul : la réservation a été rouverte, revalidez-la ou corrigez-la.');
+    }
+    if (move.inventoryId != null) {
+        throw (0, apiError_1.conflict)('Ce mouvement a été généré par la clôture d’un inventaire. ' +
+            'Il ne peut pas être réactivé seul : la ligne d’inventaire a été rouverte, corrigez-la ou revalidez-la.');
+    }
+    if (await (0, movementLinks_1.wasLinkedCancellation)(moveId)) {
+        throw (0, apiError_1.conflict)('Ce mouvement appartenait à un prêt, un emprunt ou une restitution supprimé lors de son annulation. ' +
+            'Il ne peut pas être réactivé seul : ressaisissez l’opération depuis la page Prêts & Emprunts.');
+    }
     const paire = move.type.code === client_1.MoveTypeCode.TRANSFERT
         ? await prisma_1.prisma.move.findFirst({
             where: { linkMoveId: moveId },
@@ -476,6 +628,16 @@ async function reactivateMovement(moveId, userId, confirmToken) {
             if (stockCellule.lessThan((0, decimal_1.dec)(retirant.quantity))) {
                 throw (0, apiError_1.badRequest)(`Stock insuffisant pour réactiver ce mouvement (disponible : ${(0, decimal_1.toNumber)(stockCellule)})`);
             }
+            // Prévention stock négatif : réactiver retire à nouveau du stock
+            await (0, nonNegativeStock_1.assertNoNegativeStock)({
+                articleId: retirant.articleId,
+                lotId: retirant.lotId,
+                depotId: retirant.depotId,
+                locationId: retirant.locationId,
+                quantity: (0, decimal_1.toNumber)(retirant.quantity, 3),
+                type: retirant.type.code,
+                confirmToken: confirmToken ?? null,
+            }, retirant.sens < 0 ? -1 : retirant.sens, userId, tx);
             amputations = await assertNoReservedOverlap({
                 type: retirant.type.code,
                 articleId: retirant.articleId,
@@ -579,5 +741,139 @@ async function deleteMovement(moveId, userId) {
         }
         throw e;
     }
+}
+/**
+ * MODIFIE un mouvement DEJA ENREGISTRE (administrateur uniquement, `movement:edit`).
+ *
+ * Regle fondamentale : une correction n'est PAS une nouvelle ecriture de stock.
+ * Le stock etant calcule a partir des mouvements ACTIFS, toucher a la quantite, au
+ * type/sens, a l'article, au lot ou au depot ferait varier le stock sans passer par les
+ * controles de la saisie (disponibilite, stock negatif, empietement D20). Ces champs
+ * sont donc FIGES : le serveur refute toute tentative de les changer, y compris par
+ * appel direct a l'API, et la modification ne porte que sur les donnees
+ * administratives (date, acteur, numero de document, prix, observation, nature/motif
+ * d'un ajustement negatif). Aucun recalcul de stock, aucune amputation de reservation,
+ * aucun controle de creation n'est execute ici.
+ *
+ * Si la QUANTITE (ou un autre champ de stock) est erronee, il faut annuler le mouvement
+ * puis en saisir un nouveau : c'est le seul moyen de faire bouger le stock, et cela
+ * reste trace et soumis aux controles normaux.
+ *
+ * Les mouvements appartenant a un autre document (pret, restitution, inventaire,
+ * reservation, transfert) restent proteges : on ne corrige que la piece porteuse.
+ */
+async function updateMovement(moveId, input, userId) {
+    const move = await prisma_1.prisma.move.findUnique({
+        where: { id: moveId },
+        include: {
+            type: true,
+            loan: { select: { id: true } },
+            restitutions: { select: { id: true } },
+            inventoryLine: { select: { id: true } },
+        },
+    });
+    if (!move)
+        throw (0, apiError_1.notFound)('Mouvement introuvable');
+    if (move.status !== 'ACTIF') {
+        throw (0, apiError_1.badRequest)('Seul un mouvement ACTIF peut être modifié. Réactivez-le d’abord, ou corrigez l’opération qui l’a annulé.');
+    }
+    if (move.type.code === client_1.MoveTypeCode.TRANSFERT || input.type === client_1.MoveTypeCode.TRANSFERT) {
+        throw (0, apiError_1.badRequest)('Un TRANSFERT est deux lignes liées : il ne peut pas être modifié ligne à ligne. Annulez le transfert, puis ressaisissez-le.');
+    }
+    if (move.loan || move.restitutions.length > 0) {
+        throw (0, apiError_1.conflict)('Ce mouvement appartient à un prêt ou à une restitution de prêt : modifiez le prêt lui-même.');
+    }
+    if (move.inventoryId != null || move.inventoryLine) {
+        throw (0, apiError_1.conflict)('Ce mouvement a été généré par la clôture d’un inventaire : il porte l’écart validé. Corrigez l’inventaire ou annulez le mouvement.');
+    }
+    if (move.reservationId != null) {
+        throw (0, apiError_1.conflict)('Ce mouvement a été généré par la validation d’une réservation : corrigez la réservation, ou annulez puis ressaisissez la sortie.');
+    }
+    // Champs qui determinent la contribution du mouvement au stock : ils doivent rester
+    // STRICTEMENT identiques a ceux de la ligne enregistree. Le controle cote serveur est
+    // indispensable : desactiver un champ dans le formulaire ne protege pas l'API.
+    const champsStock = [
+        ['type', move.type.code === input.type],
+        ['article', move.articleId === input.articleId],
+        ['quantité', (0, decimal_1.dec)(move.quantity).equals((0, decimal_1.dec)(input.quantity))],
+        ['sens', move.sens === sensDuType(input.type, input.sens)],
+        ['dépôt', move.depotId === input.depotId],
+        ['emplacement', (move.locationId ?? null) === (input.locationId ?? null)],
+        ['lot', (move.lotId ?? null) === (input.lotId ?? null)],
+        ['dépôt destination', (move.depotDestId ?? null) === (input.depotDestId ?? null)],
+        ['emplacement destination', (move.locationDestId ?? null) === (input.locationDestId ?? null)],
+    ];
+    const champsModifies = champsStock.filter(([, ok]) => !ok).map(([libelle]) => libelle);
+    if (champsModifies.length > 0) {
+        throw new apiError_1.ApiError(400, 'MOUVEMENT_CHAMP_IMMUTABLE', `Ces champs ne sont pas modifiables sur un mouvement enregistré : ${champsModifies.join(', ')}. ` +
+            'Annulez le mouvement et créez-en un nouveau.', { champs: champsModifies });
+    }
+    // Type et sens etant figes, on prefere la valeur ENREGISTREE a celle recue pour
+    // deciding de la nature/motif : aucune derivation ne peut faire bouger le stock.
+    const ajustementNegatif = move.type.code === client_1.MoveTypeCode.AJUSTEMENT && move.sens < 0;
+    const observation = ajustementNegatif ? null : (input.observation ?? null);
+    const adjustNature = ajustementNegatif ? (input.adjustNature ?? null) : null;
+    const adjustMotif = ajustementNegatif ? (input.adjustMotif ?? null) : null;
+    const currency = input.currency ?? move.currency;
+    // Une seule ecriture, aucun $transaction de stock, aucun verrou d'article, aucun
+    // controle d'empietement : la ligne de mouvement reste exactement la meme ecriture.
+    const updated = await prisma_1.prisma.move.update({
+        where: { id: moveId },
+        data: {
+            movementDate: input.movementDate,
+            partnerId: input.partnerId ?? null,
+            docNumber: input.docNumber ?? null,
+            unitPrice: input.unitPrice ?? null,
+            currency,
+            observation,
+            adjustNature,
+            adjustMotif,
+        },
+    });
+    await (0, audit_1.audit)(userId, 'MODIFICATION', 'movement', String(moveId), {
+        moveId,
+        motif: 'MODIFICATION_ADMINISTRATIVE_SANS_RECALCUL_STOCK',
+        avant: {
+            type: move.type.code,
+            articleId: move.articleId,
+            quantity: (0, decimal_1.toNumber)(move.quantity, 3),
+            sens: move.sens,
+            depotId: move.depotId,
+            lotId: move.lotId,
+            locationId: move.locationId,
+            depotDestId: move.depotDestId,
+            locationDestId: move.locationDestId,
+            partnerId: move.partnerId,
+            movementDate: move.movementDate,
+            docNumber: move.docNumber,
+            unitPrice: move.unitPrice != null ? (0, decimal_1.toNumber)(move.unitPrice, 4) : null,
+            currency: move.currency,
+            observation: move.observation,
+            adjustNature: move.adjustNature,
+            adjustMotif: move.adjustMotif,
+        },
+        apres: {
+            // Les champs de stock sont repris tels quels : la trace ne doit pas laisser
+            // croire qu'ils ont ete ecrits.
+            type: move.type.code,
+            articleId: move.articleId,
+            quantity: (0, decimal_1.toNumber)(move.quantity, 3),
+            sens: move.sens,
+            depotId: move.depotId,
+            lotId: move.lotId,
+            locationId: move.locationId,
+            depotDestId: move.depotDestId,
+            locationDestId: move.locationDestId,
+            partnerId: input.partnerId ?? null,
+            movementDate: input.movementDate,
+            docNumber: input.docNumber ?? null,
+            unitPrice: input.unitPrice ?? null,
+            currency,
+            observation,
+            adjustNature,
+            adjustMotif,
+        },
+    });
+    return updated;
 }
 //# sourceMappingURL=movementService.js.map

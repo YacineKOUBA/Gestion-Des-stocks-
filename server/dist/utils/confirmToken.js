@@ -1,10 +1,13 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.issueConfirmToken = issueConfirmToken;
+exports.decodeConfirmToken = decodeConfirmToken;
 exports.verifyConfirmToken = verifyConfirmToken;
 const node_crypto_1 = require("node:crypto");
 /**
  * D20, decision 7 : le depassement de stock reserve se confirme par un JETON.
+ * Etendu : toute operation susceptible de générer un stock négatif doit aussi
+ * faire l'objet d'un avertissement explicite avec confirmation.
  *
  * Le serveur refuse d'abord l'ecriture (409) et renvoie un jeton. Le client
  * affiche la demande de confirmation a l'utilisateur ; si il accepte, il
@@ -32,32 +35,47 @@ function issueConfirmToken(payload, now = Date.now()) {
     return `${encoded}.${sign(encoded)}`;
 }
 /**
- * Verifie qu'un jeton est authentique, non expire, et qu'il a bien ete emis
- * pour exactement `expected`. Renvoie false plutot que de lever : un jeton
+ * Verifie l'authenticite et la fraicheur d'un jeton, puis renvoie sa charge utile.
+ *
+ * Contrairement a `verifyConfirmToken`, aucune liste de champs n'est exigee : les
+ * jetons COMPOSITES (une confirmation de document lie qui embarque aussi l'accord
+ * sur le stock) portent des champs supplementaires. L'appelant verifie alors les
+ * seuls champs qui le concernent. Renvoie null plutot que de lever : un jeton
  * invalide est un refus d'ecriture, pas une erreur serveur.
  */
-function verifyConfirmToken(token, expected, now = Date.now()) {
+function decodeConfirmToken(token, now = Date.now()) {
     if (!token)
-        return false;
+        return null;
     const dot = token.lastIndexOf('.');
     if (dot <= 0)
-        return false;
+        return null;
     const encoded = token.slice(0, dot);
     const signature = token.slice(dot + 1);
     const attendu = sign(encoded);
     const a = Buffer.from(attendu);
     const b = Buffer.from(signature);
     if (a.length !== b.length || !(0, node_crypto_1.timingSafeEqual)(a, b))
-        return false;
+        return null;
     let body;
     try {
         body = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
     }
     catch {
-        return false;
+        return null;
     }
     const iat = Number(body.iat);
     if (!Number.isFinite(iat) || now - iat > TTL_MS || iat - now > 60_000)
+        return null;
+    return body;
+}
+/**
+ * Verifie qu'un jeton est authentique, non expire, et qu'il a bien ete emis
+ * pour exactement `expected`. Renvoie false plutot que de lever : un jeton
+ * invalide est un refus d'ecriture, pas une erreur serveur.
+ */
+function verifyConfirmToken(token, expected, now = Date.now()) {
+    const body = decodeConfirmToken(token, now);
+    if (!body)
         return false;
     // Le jeton doit avoir ete emis pour cette operation, pas pour une autre.
     for (const [k, v] of Object.entries(expected)) {

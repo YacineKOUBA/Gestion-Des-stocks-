@@ -17,6 +17,10 @@ exports.userCreateSchema = zod_1.z.object({
     roleId: zod_1.z.number().int().positive(),
 });
 exports.userUpdateSchema = zod_1.z.object({
+    // L'identifiant est modifiable par l'administrateur (meme regle de longueur
+    // qu'a la creation). L'unicite est verifiee dans la route pour renvoyer un
+    // message explicite au lieu d'un 409 generique.
+    login: zod_1.z.string().trim().min(3).max(50).optional(),
     displayName: zod_1.z.string().max(100).nullish(),
     password: zod_1.z.string().min(6).nullish(),
     isActive: zod_1.z.boolean().nullish(),
@@ -26,6 +30,16 @@ exports.loanSchema = zod_1.z.object({
     partnerId: zod_1.z.number().int().positive(),
     articleId: zod_1.z.number().int().positive(),
     lotId: zod_1.z.number().int().positive().nullish(),
+    // EMPRUNT d'un lot qui n'existe pas encore dans notre base : le serveur le cree
+    // dans la MEME transaction que le mouvement d'entree. Interdit pour un PRET
+    // (on ne prete que ce que l'on possede deja) et exclusif avec `lotId` ; ces deux
+    // regles sont controlees dans createLoan, car elles dependent du type.
+    newLot: zod_1.z
+        .object({
+        lotNumber: zod_1.z.string().trim().min(1).max(50),
+        expiryDate: zod_1.z.coerce.date().nullish(),
+    })
+        .nullish(),
     depotId: zod_1.z.number().int().positive().nullish(),
     locationId: zod_1.z.number().int().positive().nullish(),
     quantity: zod_1.z.number().positive(),
@@ -40,6 +54,18 @@ exports.restitutionSchema = zod_1.z.object({
     type: zod_1.z.nativeEnum(client_1.RestitutionType),
     quantity: zod_1.z.number().positive(),
     restDate: zod_1.z.coerce.date(),
+    // Lot saisi librement avec suggestion (facultatif) pour la restitution.
+    lotId: zod_1.z.number().int().positive().nullish(),
+    // RESTITUTION_PRET d'un lot qui n'existe pas encore dans notre base : le retour
+    // fait ENTRER ce lot dans le stock, le serveur le cree dans la meme transaction.
+    // Interdit pour une RESTITUTION_EMPRUNT (le lot retourne chez le preteur ne doit
+    // pas etre cree chez nous) et exclusif avec `lotId`.
+    newLot: zod_1.z
+        .object({
+        lotNumber: zod_1.z.string().trim().min(1).max(50),
+        expiryDate: zod_1.z.coerce.date().nullish(),
+    })
+        .nullish(),
     // RESTITUTION_EMPRUNT sort du stock : meme controle d'empietement que le pret.
     confirmToken: zod_1.z.string().max(4000).nullish(),
 });
@@ -53,6 +79,10 @@ exports.inventoryCountSchema = zod_1.z.object({
 exports.inventoryValidateSchema = zod_1.z.object({
     decision: zod_1.z.nativeEnum(client_1.InventoryDecision),
     lossReason: zod_1.z.string().max(150).nullish(),
+    // Lot de la ligne à valider. Obligatoire quand l'article est suivi par lot ;
+    // le service refuse explicitement si la ligne n'en a pas. Facultatif sinon.
+    // Accepte null/undefined pour les articles non lot-tracés.
+    lotId: zod_1.z.number().int().positive().nullish(),
     // D20, decision 4 : la cloture d'inventaire retire du stock (PERTE, ou
     // AJUSTEMENT negatif), elle est donc soumise au controle d'empietement.
     confirmToken: zod_1.z.string().max(4000).nullish(),

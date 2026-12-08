@@ -82,15 +82,23 @@ async function createBon(data, userId) {
     await (0, audit_1.audit)(userId, 'CREATION', 'bon', String(bon.id), { ref: bon.ref, montantTotal: bon.montantTotal });
     return bon;
 }
-async function listBons() {
-    return prisma_1.prisma.bon.findMany({
-        include: {
-            partner: true,
-            depot: true,
-            lines: { include: { article: { select: { code: true, designation: true } } } },
-        },
-        orderBy: { createdAt: 'desc' },
-    });
+async function listBons(params = {}) {
+    const limit = Math.min(Math.max(params.limit ?? 100, 1), 500);
+    const offset = Math.max(params.offset ?? 0, 0);
+    const [total, items] = await prisma_1.prisma.$transaction([
+        prisma_1.prisma.bon.count(),
+        prisma_1.prisma.bon.findMany({
+            include: {
+                partner: true,
+                depot: true,
+                lines: { include: { article: { select: { code: true, designation: true } } } },
+            },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            take: limit,
+            skip: offset,
+        }),
+    ]);
+    return { items, total, limit, offset };
 }
 async function getBon(id) {
     const bon = await prisma_1.prisma.bon.findUnique({

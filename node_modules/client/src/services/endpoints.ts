@@ -197,6 +197,8 @@ export const inventoriesApi = {
   get: (id: string) => request<InventoryDetail>(`/inventories/${id}`),
   open: (payload: { title?: string; depotId: number }) =>
     request<Inventory>('/inventories', { method: 'POST', body: payload }),
+  rename: (id: string, title: string | null) =>
+    request<Inventory>(`/inventories/${id}`, { method: 'PUT', body: { title } }),
   populate: (id: string, depotId: number) =>
     request<{ created: number }>(`/inventories/${id}/populate`, { method: 'POST', body: { depotId } }),
   countLine: (id: string, lineId: string, payload: { qtyCounted: number }) =>

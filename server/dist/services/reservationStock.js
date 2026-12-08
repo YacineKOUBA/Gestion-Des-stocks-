@@ -23,6 +23,9 @@ function cellKey(cell) {
  * d'abord). L'ordre sert aux deux consommateurs qui doivent choisir par quel
  * lot prelever : la reconstitution d'une validation et la consommation d'un
  * empietement.
+ *
+ * D33 : seules les reservations REELLES (ACTIF) bloquent le stock. Les DEMANDES
+ * sont exclues.
  */
 async function activeAllocations(filter = {}, db = prisma_1.prisma) {
     // Le filtre sur la reservation est construit d'un bloc : `reservation` est une

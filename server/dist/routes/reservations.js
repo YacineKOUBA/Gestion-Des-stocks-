@@ -34,10 +34,12 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
+const prisma_1 = require("../prisma");
 const reservationService = __importStar(require("../services/reservationService"));
 const parse_1 = require("../utils/parse");
 const validators_1 = require("../validators");
 const permissions_1 = require("../middlewares/permissions");
+const apiError_1 = require("../utils/apiError");
 /**
  * Un identifiant de query optionnel. `Number('')` vaut 0 et `Number('abc')` vaut
  * NaN : les deux passeraient pour un identifiant saisi, et 0 ne designe aucun
@@ -77,19 +79,41 @@ router.get('/:id', (0, permissions_1.requirePermission)('reservation:read'), asy
 });
 router.post('/', (0, permissions_1.requirePermission)('reservation:write'), async (req, res) => {
     const data = (0, parse_1.parse)(validators_1.reservationSchema, req.body);
-    res.status(201).json(await reservationService.createReservation(data, req.user.id));
+    // D33 : le role determine si on cree une DEMANDE ou une RESERVATION REELLE
+    res.status(201).json(await reservationService.createReservation(data, req.user.id, req.user.role));
+});
+// D33 : approuver une DEMANDE pour la transformer en reservation REELLE (ACTIF)
+// sans creer de mouvement. Reserve a ADMIN et TOP_MANAGEMENT.
+router.post('/:id/approuver', (0, permissions_1.requirePermission)('reservation:approve'), async (req, res) => {
+    res.json(await reservationService.approveReservation((0, parse_1.toBigInt)(req.params.id), req.user.id));
+});
+// D33 : refuser une DEMANDE -> REFUSE, ne devient jamais reelle. Reserve a ADMIN et TOP_MANAGEMENT.
+router.post('/:id/refuser', (0, permissions_1.requirePermission)('reservation:approve'), async (req, res) => {
+    res.json(await reservationService.refuseReservation((0, parse_1.toBigInt)(req.params.id), req.user.id));
 });
 // Cas 2 : l'utilisateur valide -> l'acteur a recupere sa reservation, les articles
 // sortent reellement (tracee comme une VALIDATION dans le journal d'audit).
 // `reservation:decide` et non `reservation:write` : la validation autorise une
 // sortie physique du stock, ce n'est pas une simple gestion de la reservation.
 // Elle reste donc separee de la creation et de l'annulation (D19).
+// D33 : ne fonctionne que sur une reservation REELLE (ACTIF).
+// D34 : validation partielle possible avec { partial: [{ lineId, quantityTaken }, ...] }
 router.post('/:id/valider', (0, permissions_1.requirePermission)('reservation:decide'), async (req, res) => {
-    res.json(await reservationService.validateReservation((0, parse_1.toBigInt)(req.params.id), req.user.id));
+    const partial = Array.isArray(req.body?.partial) ? req.body.partial : undefined;
+    res.json(await reservationService.validateReservation((0, parse_1.toBigInt)(req.params.id), req.user.id, partial));
 });
 // Cas 1 : l'utilisateur annule -> le stock est immediatement rendu.
+// D33 : une DEMANDE peut etre annulee par SALES_ADMIN, ADMIN, TOP_MANAGEMENT.
+// Une RESERVATION REELLE (ACTIF) ne peut etre annulee QUE par ADMIN ou TOP_MANAGEMENT.
 router.post('/:id/annuler', (0, permissions_1.requirePermission)('reservation:write'), async (req, res) => {
-    res.json(await reservationService.cancelReservation((0, parse_1.toBigInt)(req.params.id), req.user.id));
+    const id = (0, parse_1.toBigInt)(req.params.id);
+    const current = await prisma_1.prisma.reservation.findUnique({ where: { id }, select: { status: true } });
+    if (!current)
+        throw (0, apiError_1.notFound)('Réservation introuvable');
+    if (current.status === 'ACTIF' && req.user.role === 'SALES_ADMIN') {
+        throw (0, apiError_1.forbidden)("L'administration des ventes ne peut annuler que les demandes de réservation");
+    }
+    res.json(await reservationService.cancelReservation(id, req.user.id));
 });
 exports.default = router;
 //# sourceMappingURL=reservations.js.map
