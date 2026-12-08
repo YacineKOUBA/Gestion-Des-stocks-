@@ -15,7 +15,7 @@ import { BonFormModal, type BonFormInitial } from '../components/BonFormModal';
 import { OverlapConfirm } from '../components/OverlapConfirm';
 import { MovementLinkConfirm } from '../components/MovementLinkConfirm';
 import { Qty } from '../components/Qty';
-import { movementLinkConfirmation, overlapConfirmation } from '../services/api';
+import { ApiError, movementLinkConfirmation, overlapConfirmation } from '../services/api';
 import type {
   Movement,
   Lot,
@@ -43,6 +43,22 @@ const MOVE_TYPE_LABELS: Record<string, string> = {
   ENTREE: 'RECEPTION',
   SORTIE: 'LIVRAISON',
 };
+
+/** Valeur sentinelle du selecteur de lot : saisie d'un lot non encore reference. */
+const NEW_LOT = '__NEW__';
+
+/**
+ * 409 LOT_EXISTANT : le numero saisi existe deja pour cet article. On renvoie le lot
+ * trouve pour proposer « Utiliser ce lot existant » au lieu de fusionner en silence.
+ */
+function duplicateLotFromError(error: unknown): { id: number; lotNumber: string } | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  const details = error.details as
+    | { code?: string; lot?: { id: number; lotNumber: string } }
+    | undefined;
+  if (details?.code !== 'LOT_EXISTANT' || !details.lot) return null;
+  return details.lot;
+}
 
 /** Natures proposées pour un ajustement NÉGATIF (sortie de stock). */
 const ADJUST_NATURES = ['PERTE', 'VOLE', 'REBUT', 'CASSE', 'AUCUN'] as const;
@@ -668,6 +684,8 @@ function MovementFormModal({
           depotDestId: movement.depotDestId != null ? String(movement.depotDestId) : '',
           locationDestId: movement.locationDestId != null ? String(movement.locationDestId) : '',
           lotId: movement.lotId != null ? String(movement.lotId) : '',
+          newLotNumber: '',
+          newLotExpiryDate: '',
           partnerId: movement.partnerId != null ? String(movement.partnerId) : '',
           docNumber: movement.docNumber ?? '',
           unitPrice: movement.unitPrice != null ? String(Number(movement.unitPrice)) : '',
@@ -686,6 +704,8 @@ function MovementFormModal({
           depotDestId: '',
           locationDestId: '',
           lotId: '',
+          newLotNumber: '',
+          newLotExpiryDate: '',
           partnerId: '',
           docNumber: '',
           unitPrice: '',
@@ -697,6 +717,9 @@ function MovementFormModal({
   );
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Lot deja existant detecte lors d'une saisie de « nouveau lot » : on demande
+  // confirmation avant de rattacher le mouvement a ce lot plutot que d'en creer un autre.
+  const [existingLot, setExistingLot] = useState<{ id: number; lotNumber: string } | null>(null);
   // D20 : conflit d'empietement renvoye par le serveur (409), a confirmer explicitement.
   const [overlap, setOverlap] = useState<ReservationOverlapConfirmation | null>(null);
   const dernierPayload = useRef<MovementPayload | null>(null);
@@ -733,6 +756,17 @@ function MovementFormModal({
     : articleLots;
   const selectedArticle = (articles.data ?? []).find((a) => String(a.id) === form.articleId);
   const lotSelectionnel = articleLots.find((l) => String(l.id) === form.lotId) ?? null;
+  // Un nouveau lot n'est propose que pour une operation qui fait ENTRER du stock,
+  // et seulement pour un article deja suivi par lot (ou qui possede deja des lots).
+  const nouveauLotAutorise =
+    !stockVerrouille &&
+    (form.type === 'ENTREE' ||
+      form.type === 'RETOUR' ||
+      form.type === 'INVENTAIRE' ||
+      (form.type === 'AJUSTEMENT' && form.sens === '1'));
+  const nouveauLotDisponible =
+    nouveauLotAutorise && Boolean(selectedArticle?.isLotTracked || articleLots.length > 0);
+  const modeNouveauLot = form.lotId === NEW_LOT;
   const isTransfer = form.type === 'TRANSFERT';
   // Un ajustement peut être POSITIF (entrée en stock) ou NÉGATIF (sortie). Le
   // négatif doit être qualifié : nature + motif remplacent alors l'observation.
@@ -773,13 +807,48 @@ function MovementFormModal({
     update('articleId', value);
     // Un lot choisi pour un autre article n'est plus valable.
     update('lotId', '');
+    update('newLotNumber', '');
+    update('newLotExpiryDate', '');
+    setExistingLot(null);
     update('unitPrice', article?.unitPrice != null ? String(article.unitPrice) : '');
   }
 
   function handleLotChange(value: string) {
+    setExistingLot(null);
     update('lotId', value);
+    // « Nouveau lot » n'est pas un identifiant : le prix du lot ne s'applique pas.
+    if (value === NEW_LOT) return;
     const lot = articleLots.find((l) => String(l.id) === value);
     if (lot?.unitPrice != null) update('unitPrice', String(lot.unitPrice));
+  }
+
+  /** Bascule de type : un nouveau lot n'a de sens que pour les entrees de stock. */
+  function handleTypeChange(next: string) {
+    const lotEncorePossible =
+      next === 'ENTREE' ||
+      next === 'RETOUR' ||
+      next === 'INVENTAIRE' ||
+      (next === 'AJUSTEMENT' && form.sens === '1');
+    setExistingLot(null);
+    setForm((prev) => ({
+      ...prev,
+      type: next,
+      ...(lotEncorePossible || prev.lotId !== NEW_LOT
+        ? {}
+        : { lotId: '', newLotNumber: '', newLotExpiryDate: '' }),
+    }));
+  }
+
+  /** Le sens de l'ajustement decide si un nouveau lot peut etre cree. */
+  function handleSensChange(next: string) {
+    setExistingLot(null);
+    setForm((prev) => ({
+      ...prev,
+      sens: next,
+      ...(next === '1' || prev.lotId !== NEW_LOT
+        ? {}
+        : { lotId: '', newLotNumber: '', newLotExpiryDate: '' }),
+    }));
   }
 
   async function handleSubmit(event: FormEvent) {
@@ -798,8 +867,14 @@ function MovementFormModal({
     if (isAjustementNegatif && form.adjustNature !== 'AUCUN' && !form.adjustMotif.trim()) {
       errors.push("renseignez le motif de l'ajustement");
     }
-    if (selectedArticle?.isLotTracked && !form.lotId) {
-      errors.push("cet article est suivi par lot : sélectionnez un lot (créez-en un depuis « Lots » si nécessaire)");
+    const lotChoisi = modeNouveauLot ? form.newLotNumber.trim() : form.lotId;
+    if (selectedArticle?.isLotTracked && !lotChoisi) {
+      errors.push(
+        "cet article est suivi par lot : sélectionnez un lot existant ou saisissez le numéro d'un nouveau lot",
+      );
+    }
+    if (modeNouveauLot && !nouveauLotAutorise) {
+      errors.push("un nouveau lot n'est possible que pour une réception, un retour, un inventaire ou un ajustement positif");
     }
     if (errors.length > 0) {
       setError(`Champs à compléter : ${errors.join(' ; ')}.`);
@@ -819,7 +894,11 @@ function MovementFormModal({
       locationId: form.locationId ? Number(form.locationId) : null,
       depotDestId: isTransfer && form.depotDestId ? Number(form.depotDestId) : null,
       locationDestId: isTransfer && form.locationDestId ? Number(form.locationDestId) : null,
-      lotId: form.lotId ? Number(form.lotId) : null,
+      lotId: form.lotId && !modeNouveauLot ? Number(form.lotId) : null,
+      // Lot non reference : cree par le serveur dans la transaction du mouvement.
+      newLot: modeNouveauLot
+        ? { lotNumber: form.newLotNumber.trim(), expiryDate: form.newLotExpiryDate || null }
+        : null,
       partnerId: form.partnerId ? Number(form.partnerId) : null,
       docNumber: form.docNumber || null,
       unitPrice: toNumberOrNull(form.unitPrice),
@@ -871,11 +950,32 @@ function MovementFormModal({
       if (conflict) {
         setOverlap(conflict);
       } else {
-        setError(errorMessage(err, enEdition ? 'Modification impossible' : 'Création impossible'));
+        const duplicate = duplicateLotFromError(err);
+        if (duplicate) setExistingLot(duplicate);
+        else setError(errorMessage(err, enEdition ? 'Modification impossible' : 'Création impossible'));
       }
     } finally {
       setSubmitting(false);
     }
+  }
+
+  /**
+   * L'utilisateur confirme que le lot signale comme doublon est bien le bon : on
+   * rejoue l'enregistrement en rattachant le mouvement a ce lot existant, sans en
+   * creer un autre.
+   */
+  function utiliserLotExistant() {
+    const lot = existingLot;
+    const dernier = dernierPayload.current;
+    if (!lot || !dernier) return;
+    setExistingLot(null);
+    setForm((prev) => ({
+      ...prev,
+      lotId: String(lot.id),
+      newLotNumber: '',
+      newLotExpiryDate: '',
+    }));
+    void envoyer({ ...dernier, lotId: lot.id, newLot: null });
   }
 
   return (
@@ -893,7 +993,7 @@ function MovementFormModal({
         <Field label="Type">
           <select
             value={form.type}
-            onChange={(e) => update('type', e.target.value)}
+            onChange={(e) => handleTypeChange(e.target.value)}
             disabled={stockVerrouille}
           >
             {typesDisponibles.map((t) => (
@@ -910,7 +1010,7 @@ function MovementFormModal({
           >
             <select
               value={form.sens}
-              onChange={(e) => update('sens', e.target.value)}
+              onChange={(e) => handleSensChange(e.target.value)}
               disabled={stockVerrouille}
             >
               <option value="1">Positif (+)</option>
@@ -1027,10 +1127,14 @@ function MovementFormModal({
           label={selectedArticle?.isLotTracked ? 'Lot (obligatoire)' : 'Lot'}
           hint={
             selectedArticle?.isLotTracked && articleLots.length === 0
-              ? "Aucun lot pour cet article : créez-en un dans la page « Lots »."
-              : isRetour && articleLots.length > 0
-                ? 'Les lots par lesquels la marchandise est partie chez un client sont proposés en premier, y compris épuisés : le stock peut ainsi revenir sur le lot d’origine.'
-                : undefined
+              ? nouveauLotDisponible
+                ? "Aucun lot pour cet article : choisissez « Nouveau lot » pour le créer."
+                : "Aucun lot pour cet article : créez-en un dans la page « Lots »."
+              : nouveauLotDisponible
+                ? 'Réception, retour, inventaire ou ajustement positif : sélectionnez un lot existant ou créez-en un nouveau.'
+                : isRetour && articleLots.length > 0
+                  ? 'Les lots par lesquels la marchandise est partie chez un client sont proposés en premier, y compris épuisés : le stock peut ainsi revenir sur le lot d’origine.'
+                  : undefined
           }
         >
             <select
@@ -1045,6 +1149,9 @@ function MovementFormModal({
                   {l.sortiQty ? ` (sorti ${formatNumber(l.sortiQty)}${l.exhausted ? ', épuisé' : ''})` : l.exhausted ? ' (épuisé)' : ` (${formatNumber(l.quantity)})`}
                 </option>
               ))}
+              {nouveauLotDisponible ? (
+                <option value={NEW_LOT}>+ Nouveau lot (non référencé)</option>
+              ) : null}
             </select>
             {lotSelectionnel ? (
               <p className="muted">
@@ -1053,6 +1160,35 @@ function MovementFormModal({
               </p>
             ) : null}
         </Field>
+        {modeNouveauLot ? (
+          <>
+            <Field
+              label="Numéro du nouveau lot"
+              hint="Le lot sera créé et rattaché à l’article lors de l’enregistrement."
+            >
+              <input
+                value={form.newLotNumber}
+                onChange={(e) => {
+                  setExistingLot(null);
+                  update('newLotNumber', e.target.value);
+                }}
+                maxLength={50}
+                placeholder="Ex. LOT-2026-001"
+                required
+              />
+            </Field>
+            <Field
+              label="Date de péremption"
+              hint="Recommandée : elle alimente les alertes de péremption."
+            >
+              <input
+                type="date"
+                value={form.newLotExpiryDate}
+                onChange={(e) => update('newLotExpiryDate', e.target.value)}
+              />
+            </Field>
+          </>
+        ) : null}
         <Field
           label="Acteur"
           hint={
@@ -1118,6 +1254,27 @@ function MovementFormModal({
             <input value={form.observation} onChange={(e) => update('observation', e.target.value)} />
           </Field>
         )}
+        {existingLot ? (
+          <div className="form-grid" style={{ gridColumn: '1 / -1' }}>
+            <p className="muted" style={{ margin: 0 }}>
+              Le lot « {existingLot.lotNumber} » existe déjà pour cet article. Utiliser ce lot
+              existant pour le mouvement ?
+            </p>
+            <div className="form-actions">
+              <button type="button" className="btn" onClick={() => setExistingLot(null)}>
+                Non, saisir un autre numéro
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={submitting}
+                onClick={utiliserLotExistant}
+              >
+                Utiliser ce lot existant
+              </button>
+            </div>
+          </div>
+        ) : null}
         <div className="form-actions">
           <button type="button" className="btn" onClick={onClose}>
             Annuler

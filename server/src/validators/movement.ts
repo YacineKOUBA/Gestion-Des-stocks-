@@ -18,6 +18,15 @@ export const movementSchema = z
     depotDestId: z.number().int().positive().nullish(),
     locationDestId: z.number().int().positive().nullish(),
     lotId: z.number().int().positive().nullish(),
+    // Lot non encore reference, cree avec le mouvement. Uniquement pour les
+    // operations qui entrent du stock ; la regle depend du type et du sens, elle
+    // est donc controlee dans `createMovement` (comme pour les emprunts).
+    newLot: z
+      .object({
+        lotNumber: z.string().trim().min(1).max(50),
+        expiryDate: z.coerce.date().nullish(),
+      })
+      .nullish(),
     partnerId: z.number().int().positive().nullish(),
     docNumber: z.string().max(50).nullish(),
     unitPrice: z.number().nullish(),

@@ -135,6 +135,8 @@ export interface MovementPayload {
   depotDestId?: number | null;
   locationDestId?: number | null;
   lotId?: number | null;
+  /** Réception/retour/inventaire/ajustement positif : lot non référencé, créé avec le mouvement. */
+  newLot?: { lotNumber: string; expiryDate?: string | null } | null;
   partnerId?: number | null;
   docNumber?: string | null;
   unitPrice?: number | null;

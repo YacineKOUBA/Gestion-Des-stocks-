@@ -234,9 +234,71 @@ function sensDuType(type, sensFourni) {
             return 1;
     }
 }
-async function createMovementTx(input, userId, db) {
+/**
+ * Cree le lot saisi dans le formulaire de mouvement, s'il y en a un, et renvoie
+ * l'entree de mouvement avec son identifiant. Le lot nait dans la meme transaction
+ * que le mouvement : soit les deux existent, soit aucun.
+ *
+ * Reserve aux operations qui font ENTRER du stock (reception, retour, inventaire,
+ * ajustement positif) : une sortie ne peut pas inventer un lot. Un numero deja
+ * present pour l'article est signale (409 LOT_EXISTANT) avec le lot trouve, pour
+ * que l'ecran propose « Utiliser ce lot existant » au lieu de fusionner en silence
+ * deux lots physiques distincts (meme regle que les emprunts).
+ */
+async function resolveNewLot(input, db) {
+    if (!input.newLot)
+        return input;
+    if (input.lotId) {
+        throw (0, apiError_1.badRequest)('Choisissez soit un lot existant, soit un nouveau lot.');
+    }
+    const sens = sensDuType(input.type, input.sens);
+    const autorise = input.type === client_1.MoveTypeCode.ENTREE ||
+        input.type === client_1.MoveTypeCode.RETOUR ||
+        input.type === client_1.MoveTypeCode.INVENTAIRE ||
+        (input.type === client_1.MoveTypeCode.AJUSTEMENT && sens > 0);
+    if (!autorise) {
+        throw (0, apiError_1.badRequest)('Un nouveau lot ne peut être saisi que pour une réception, un retour, un inventaire ou un ajustement positif.');
+    }
+    const lotNumber = input.newLot.lotNumber.trim().replace(/\s+/g, ' ');
+    const article = await db.article.findUnique({
+        where: { id: input.articleId },
+        select: { id: true },
+    });
+    if (!article)
+        throw (0, apiError_1.notFound)('Article introuvable');
+    const existing = await db.lot.findFirst({
+        where: { articleId: input.articleId, lotNumber: { equals: lotNumber, mode: 'insensitive' } },
+        select: { id: true, lotNumber: true },
+    });
+    if (existing) {
+        throw (0, apiError_1.conflict)(`Le lot « ${existing.lotNumber} » existe déjà pour cet article.`, {
+            code: 'LOT_EXISTANT',
+            lot: { id: existing.id, lotNumber: existing.lotNumber },
+        });
+    }
+    const created = await db.lot.create({
+        data: {
+            articleId: input.articleId,
+            lotNumber,
+            expiryDate: input.newLot.expiryDate ?? null,
+        },
+    });
+    // Meme regle que la page Lots et que les emprunts : un article qui porte un lot
+    // est suivi par lot.
+    await db.article.updateMany({
+        where: { id: input.articleId, isLotTracked: false },
+        data: { isLotTracked: true },
+    });
+    return { ...input, lotId: created.id };
+}
+async function createMovementTx(rawInput, userId, db) {
+    // Le verrou article est pris avant toute creation de lot : deux saisies
+    // concurrentes sur le meme article restent serialisees.
+    await lockArticle(db, rawInput.articleId);
+    // Un lot saisi a la volee est cree dans cette transaction ; le reste de la
+    // fonction travaille ensuite avec son identifiant, comme pour un lot existant.
+    const input = await resolveNewLot(rawInput, db);
     const article = await assertLotRequired(input, db);
-    await lockArticle(db, input.articleId);
     const currency = input.currency ?? article.currency ?? 'DZD';
     const sens = sensDuType(input.type, input.sens);
     // Les qualificatifs d'ajustement n'ont de sens que sur un ajustement NEGATIF.
