@@ -68,9 +68,12 @@ router.get('/', (0, permissions_2.requirePermission)('movement:read'), async (re
                 location: true,
                 partner: { select: { name: true } },
             },
-            // id en second critere : tri stable indispensable pour que la pagination ne
-            // fasse pas sauter des mouvements de meme date entre deux pages.
-            orderBy: [{ movementDate: 'desc' }, { id: 'desc' }],
+            // Tri du plus recent au plus ancien. `movementDate` ne porte que le JOUR
+            // (colonne DATE) : l'heure affichee dans la colonne D&H vient de `createdAt`.
+            // Il faut donc departager les mouvements d'une meme journee par `createdAt`
+            // (heure reelle), pas par `id`, sinon l'ordre ne suit pas l'heure affichee.
+            // `id` reste le dernier critere pour un tri totalement stable (pagination).
+            orderBy: [{ movementDate: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
             take: limit,
             skip: offset,
         }),
